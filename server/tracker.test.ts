@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { getSetting, setSetting, useMemoryDb } from "./db.js";
-import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats } from "./tracker.js";
+import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats, saveInbox, pendingInbox } from "./tracker.js";
 import { claimLock, releaseLock, seal, unseal } from "./db.js";
 import { importRows, mapStatus, readCsv } from "./importer.js";
-import { place, sync, syncQuery } from "./sync.js";
+import { place, prunePendingInbox, sync, syncQuery } from "./sync.js";
 import type { MailClient } from "./gmail.js";
 import { SYNC } from "./config.js";
 
@@ -43,7 +43,7 @@ test("imports a CSV once, and a second import adds nothing", async () => {
 
 test("a sync places a confirmation, then the rejection that follows it", async () => {
   await useMemoryDb();
-  const out = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, more: false };
+  const out = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, failures: 0, more: false };
   await place({ id: "a", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Thank you for applying to Ramp", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: Date.parse("2026-11-01") }, out);
   await place({ id: "b", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Your application to Ramp", snippet: "Unfortunately, we have decided not to move forward.", receivedAt: Date.parse("2026-11-20") }, out);
   assert.deepEqual([out.added, out.updated], [1, 1]);
@@ -60,7 +60,9 @@ test("a capped Gmail search keeps the sync checkpoint back until older mail is r
   ];
   const mail: MailClient = {
     email: "owner@example.com",
-    async search(_query, _max, seen) {
+    async search(query, _max, seen) {
+      // The sync searches in several passes; this mailbox answers the general one only.
+      if (!query.includes("-category:promotions")) return { ids: [], more: false };
       const remaining = messages.filter((m) => !seen.has(m.id));
       return { ids: remaining.slice(0, 1).map((m) => m.id), more: remaining.length > 1 };
     },
@@ -101,7 +103,7 @@ test("an old sync checkpoint does not skip the June 15 backfill", async () => {
   const queries: string[] = [];
   const mail: MailClient = {
     email: "owner@example.com",
-    async search(query) { queries.push(query); return { ids: [], more: false }; },
+    async search(query) { if (query.includes("-category:promotions")) queries.push(query); return { ids: [], more: false }; },
     async brief() { throw new Error("No messages expected"); },
   };
   await sync("manual", mail);
@@ -110,6 +112,17 @@ test("an old sync checkpoint does not skip the June 15 backfill", async () => {
   await sync("manual", mail);
   assert.ok(queries[1]?.startsWith("after:"));
   assert.notEqual(queries[1], queries[0]);
+});
+
+test("new rules clear old banking mail from the review inbox", async () => {
+  await useMemoryDb();
+  await createApplication({ company: "Capital One", role: "Technology Internship Program" });
+  const base = { sender_name: "Capital One", snippet: "Open for full details.", received_at: "2026-08-28T12:00:00.000Z", kind: null, company: "Capital One", role: null, application_id: null, state: "pending" as const, reason: "it mentions a company you applied to" };
+  await saveInbox({ ...base, gmail_id: "bank", sender: "capitalone@notification.capitalone.com", subject: "You sent money with Zelle" });
+  await saveInbox({ ...base, gmail_id: "career", sender: "careers@careers.capitalone.com", subject: "Action Required: Complete next steps for your Capital One application", snippet: "A pending assessment needs your attention." });
+  assert.equal(await prunePendingInbox(), 1);
+  assert.deepEqual((await pendingInbox()).map((m) => m.gmail_id), ["career"]);
+  assert.equal(await prunePendingInbox(), 0);
 });
 
 test("weekly counts start on Monday, and a lock is held by one run at a time", async () => {

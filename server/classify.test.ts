@@ -84,3 +84,35 @@ test("an Indeed application receipt is not discarded as a job alert", () => {
   assert.equal(d.action, "create");
   if (d.action === "create") assert.deepEqual([d.company, d.role], ["Acme", "Data Analyst Intern"]);
 });
+
+test("banking, shopping, and account mail do not reach the review inbox", () => {
+  const apps = [
+    { id: 1, company: "Capital One", role: "Technology Internship Program", job_id: null, applied_at: null },
+    { id: 2, company: "Amazon", role: "Front-End Engineer Internship", job_id: null, applied_at: null },
+  ];
+  const junk = [
+    { from: "capitalone@notification.capitalone.com", fromName: "Capital One", subject: "You sent money with Zelle", snippet: "Open for full details." },
+    { from: "capitalone@notification.capitalone.com", fromName: "Capital One", subject: "We've received your payment", snippet: "Your payment has posted." },
+    { from: "credit-card-offers@offer.capitalone.com", fromName: "Capital One", subject: "Attention: You may have offers waiting for you", snippet: "Check for offers and credit tips." },
+    { from: "applenewsplus@insideapple.apple.com", fromName: "Apple News+", subject: "Your offer ends soon", snippet: "Your device purchase includes 3 months of News+ for free." },
+    { from: "no-reply@codesignal.com", fromName: "CodeSignal", subject: "Reset password link", snippet: "Click here to reset your password." },
+    { from: "noreply-accounts@google.com", fromName: "Google", subject: "You shared some Google Account data with CodeSignal", snippet: "You used Sign in with Google." },
+    { from: "do-not-reply@amazon.com", fromName: "Amazon", subject: "Included with your Amazon order: Free 90 days of music", snippet: "Enjoy your subscription." },
+    { from: "updates-noreply@linkedin.com", fromName: "LinkedIn", subject: "Riad and others share their thoughts on LinkedIn", snippet: "I got invited to interview for the Google role." },
+  ];
+  for (const item of junk) assert.equal(decide(mail(item), apps).action, "ignore", item.subject);
+});
+
+test("a resume reply remains in review when its application is unclear", () => {
+  const d = decide(mail({ from: "person@example.com", fromName: "", subject: "Re: Resume?", snippet: "Please find my resume attached." }), []);
+  assert.equal(d.action, "review");
+});
+
+test("real Capital One and Mercor application mail stays relevant", () => {
+  const apps = [{ id: 1, company: "Capital One", role: "Technology Internship Program", job_id: null, applied_at: null }];
+  const action = decide(mail({ from: "careers@careers.capitalone.com", fromName: "Capital One Careers", subject: "Action Required: Complete next steps for your Capital One application", snippet: "One or more of the roles you applied for have a pending assessment." }), apps);
+  assert.notEqual(action.action, "ignore");
+  const receipt = decide(mail({ from: "team@mercor.com", fromName: "Mercor", subject: "Application Submitted - Generalist Expert (US/Canada) on Mercor", snippet: "We've received your application for the Generalist Expert (US/Canada) role." }), []);
+  assert.equal(receipt.action, "create");
+  if (receipt.action === "create") assert.deepEqual([receipt.company, receipt.role], ["Mercor", "Generalist Expert (US/Canada)"]);
+});

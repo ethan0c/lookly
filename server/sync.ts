@@ -6,97 +6,261 @@
  * several months, on Vercel), it stops, says so, and the next run carries on: emails already read
  * are skipped, and the starting date only moves once a run has read everything.
  */
-import { decide, type Mail } from "./classify.js";
-import { claimLock, getSetting, one, q, releaseLock, setSetting, tx } from "./db.js";
+import { AI, GMAIL, SYNC } from "./config.js";
+import { aiEnabled, extract } from "./ai.js";
+import { decide, noise, reconcile, type Extraction, type Mail } from "./classify.js";
+import { claimLock, getSetting, one, q, releaseLock, setSetting, tx, type InboxItem } from "./db.js";
 import { client, connection, type MailClient } from "./gmail.js";
-import { GMAIL, SYNC } from "./config.js";
-import { createApplication, known, recordMail, saveInbox, seenMail } from "./tracker.js";
+import { createApplication, enrich, extraOf, known, recordMail, saveInbox, seenMail, threadApplication } from "./tracker.js";
 
 const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"'];
 
-/** The mailbox search. Nothing about the person is in it. */
-export function syncQuery(since: Date): string {
+/**
+ * The mailbox is searched several times over, once per kind of news, and the hits are pooled. Gmail
+ * matches these phrases in the body as well as the subject. A pass that turns up mail about anything
+ * else costs nothing: such mail is dropped from its sender and subject before it is read.
+ */
+export const PASSES = [
+  { key: "general", label: "Anything about an application", narrow: "-category:promotions -category:social", terms: TERMS },
+  { key: "application", label: "Applications", narrow: "", terms: ["thank you for applying", "application received", "application submitted", "we received your application", "thank you for your interest", "job application", "candidate application", "application confirmation", "your recent job application"] },
+  { key: "assessment", label: "Assessments", narrow: "", terms: ["online assessment", "coding assessment", "technical assessment", "HackerRank", "CodeSignal", "Codility", "HireVue", "take-home challenge", "assessment completed", "assessment invitation"] },
+  { key: "interview", label: "Interviews", narrow: "", terms: ["interview invitation", "schedule your interview", "interview availability", "virtual interview", "phone screen", "recruiter screen", "technical interview", "behavioral interview", "final round", "interview confirmation", "interview feedback", "superday"] },
+  { key: "rejection", label: "Rejections", narrow: "", terms: ["unfortunately", "not moving forward", "other candidates", "not selected", "unable to proceed", "application status", "position filled", "regret to inform", "after careful consideration", "we have decided not to proceed"] },
+  { key: "offer", label: "Offers", narrow: "", terms: ["job offer", "offer letter", "congratulations", "employment offer", "internship offer", "compensation package", "offer expiration", "welcome to the team"] },
+] as const;
+type Pass = (typeof PASSES)[number];
+/** The passes the verification run repeats over the whole range. */
+const VERIFY: Pass["key"][] = ["assessment", "interview", "rejection"];
+
+const quoted = (t: string) => (t.startsWith('"') || !/[\s-]/.test(t) ? t : `"${t}"`);
+
+/** One mailbox search. Nothing about the person is in it. Spam and trash are left out by Gmail itself. */
+export function syncQuery(since: Date, pass: Pass = PASSES[0], until: Date | null = null): string {
   // Gmail interprets date strings at midnight Pacific time. Epoch seconds preserve the exact cutoff.
-  return `after:${Math.floor(since.getTime() / 1000)} -category:promotions -category:social -in:chats -from:reddit.com -from:redditmail.com (${TERMS.join(" OR ")})`;
+  const from = since.getTime() > 0 ? `after:${Math.floor(since.getTime() / 1000)} ` : "";
+  const to = until ? `before:${Math.floor(until.getTime() / 1000)} ` : "";
+  return `${from}${to}${pass.narrow ? `${pass.narrow} ` : ""}-in:chats -from:reddit.com -from:redditmail.com (${pass.terms.map(quoted).join(" OR ")})`;
 }
 
-export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; more: boolean };
+/**
+ * The stretch of mail Lookly reads. Unless the person chose otherwise in Settings it starts June 15,
+ * 2026 and has no end. "all" reads the whole mailbox.
+ */
+export async function scanRange(): Promise<{ from: number; to: number | null }> {
+  const f = await getSetting<string | null>("scanFrom", null);
+  const t = await getSetting<string | null>("scanTo", null);
+  const from = f === "all" ? 0 : f && !Number.isNaN(Date.parse(f)) ? Date.parse(`${f}T00:00:00Z`) : SYNC.earliestMailAt;
+  const to = t && !Number.isNaN(Date.parse(t)) ? Date.parse(`${t}T00:00:00Z`) + 86_400_000 : null;
+  return { from, to };
+}
+
+export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean };
+type PassReport = { key: string; label: string; hits: number; complete: boolean };
 
 export async function isSyncing(): Promise<boolean> {
   const row = await one<{ value: string }>("SELECT value FROM settings WHERE key = 'lock:sync'");
   return !!row && (JSON.parse(row.value) as { until: number }).until > Date.now();
 }
 
-export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", given?: MailClient): Promise<SyncResult> {
+/**
+ * Reads the mailbox. "sync" picks up from the last complete run; "verify" goes over the whole range
+ * again for assessments, interviews and rejections that may have been missed, and has the AI reader
+ * retry the emails it failed on.
+ */
+export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", given?: MailClient, mode: "sync" | "verify" = "sync"): Promise<SyncResult> {
   const lock = await claimLock("sync");
   if (!lock) throw new Error("A sync is already running. Try again in a few minutes.");
   const started = Date.now();
-  const run = await one<{ id: number }>("INSERT INTO sync_runs (started_at, trigger) VALUES (?, ?) RETURNING id", [new Date().toISOString(), trigger]);
-  const out: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, more: false };
+  const useAi = aiEnabled() && !given;
+  const range = await scanRange();
+  const run = await one<{ id: number }>("INSERT INTO sync_runs (started_at, trigger, mode, ai, range_from, range_to) VALUES (?, ?, ?, ?, ?, ?) RETURNING id", [new Date().toISOString(), trigger, mode, useAi ? 1 : 0, range.from ? new Date(range.from).toISOString() : null, range.to ? new Date(range.to).toISOString() : null]);
+  const out: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, failures: 0, more: false };
+  const passes: PassReport[] = [];
+  let found = 0;
   try {
     const mail = given ?? (await client());
     if (!mail) throw new Error("Gmail is not connected. Connect it in Settings.");
+    await prunePendingInbox();
     const last = await getSetting<string | null>("lastGoodSync", null);
-    // A saved checkpoint from the old rolling window must not skip the requested June 15 backfill.
-    const windowReady = await getSetting("syncWindowStart", "");
-    const requestedSince = last && windowReady === String(SYNC.earliestMailAt) ? Date.parse(last) - SYNC.overlapDays * 86_400_000 : SYNC.earliestMailAt;
-    const since = new Date(Math.max(SYNC.earliestMailAt, requestedSince));
+    // A checkpoint saved under another range must not skip the backfill of this one.
+    const window = range.to ? `${range.from}-${range.to}` : String(range.from);
+    const windowReady = (await getSetting("syncWindowStart", "")) === window;
+    const requestedSince = mode === "sync" && last && windowReady ? Date.parse(last) - SYNC.overlapDays * 86_400_000 : range.from;
+    const since = new Date(Math.max(range.from, requestedSince));
+    const until = range.to ? new Date(range.to) : null;
     const seen = await seenMail();
-    const found = await mail.search(syncQuery(since), SYNC.maxMessages, seen);
-    const ids = found.ids;
-    out.more = found.more;
+    // The AI reader's failures are read again by a verification run.
+    const retry = mode === "verify" && useAi ? (await q<{ gmail_id: string }>("SELECT gmail_id FROM inbox WHERE ai = -1 AND state <> 'placed'")).map((r) => r.gmail_id) : [];
+    const pool = new Set<string>(retry);
+    const skip = new Set(seen);
+    for (const pass of PASSES.filter((p) => mode === "sync" || VERIFY.includes(p.key))) {
+      const hit = await mail.search(syncQuery(since, pass, until), SYNC.maxMessages, skip);
+      for (const id of hit.ids) {
+        pool.add(id);
+        skip.add(id);
+      }
+      passes.push({ key: pass.key, label: pass.label, hits: hit.ids.length, complete: !hit.more });
+      if (hit.more) out.more = true;
+    }
+    const ids = [...pool];
+    found = ids.length;
     // Gmail lists newest first. Within this run, process older mail first so a receipt can precede its reply.
     ids.reverse();
-    for (let i = 0; i < ids.length; i += GMAIL.concurrency) {
+    const step = useAi ? AI.concurrency : GMAIL.concurrency;
+    for (let i = 0; i < ids.length; i += step) {
       if (Date.now() - started > SYNC.budgetMs) {
         out.more = true;
         break;
       }
-      const batch = (await Promise.all(ids.slice(i, i + GMAIL.concurrency).map((id) => mail.brief(id)))).sort((a, b) => a.receivedAt - b.receivedAt);
-      for (const m of batch) {
-        if (m.receivedAt < SYNC.earliestMailAt) continue;
-        await place(m, out);
+      const batch = (await Promise.all(ids.slice(i, i + step).map((id) => mail.brief(id)))).filter((m) => m.receivedAt >= range.from && (!range.to || m.receivedAt < range.to));
+      const read = await Promise.all(batch.map((m) => (useAi && !noise(m) ? readWithAi(mail, m) : Promise.resolve<Read>({ m }))));
+      for (const r of read.sort((a, b) => a.m.receivedAt - b.m.receivedAt)) {
+        await place(r.m, out, r);
         out.scanned++;
       }
     }
-    if (!out.more) {
+    if (!out.more && mode === "sync") {
       await setSetting("lastGoodSync", new Date(started).toISOString());
-      await setSetting("syncWindowStart", String(SYNC.earliestMailAt));
+      await setSetting("syncWindowStart", window);
     }
-    await q("UPDATE sync_runs SET finished_at = ?, scanned = ?, added = ?, updated = ?, pending = ?, more = ? WHERE id = ?", [new Date().toISOString(), out.scanned, out.added, out.updated, out.pending, out.more ? 1 : 0, run?.id ?? 0]);
+    if (!out.more && mode === "verify") await setSetting("verifiedAt", new Date(started).toISOString());
+    await finish(run?.id, out, found, passes, null);
     return out;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await q("UPDATE sync_runs SET finished_at = ?, error = ?, scanned = ? WHERE id = ?", [new Date().toISOString(), msg, out.scanned, run?.id ?? 0]);
+    await finish(run?.id, out, found, passes, err instanceof Error ? err.message : String(err));
     throw err;
   } finally {
     await releaseLock("sync", lock);
   }
 }
 
-/** Decides one email and writes the outcome, in one transaction. */
-export async function place(m: Mail, out: SyncResult): Promise<void> {
+async function finish(id: number | undefined, out: SyncResult, found: number, passes: PassReport[], error: string | null) {
+  await q("UPDATE sync_runs SET finished_at = ?, scanned = ?, added = ?, updated = ?, pending = ?, more = ?, ignored = ?, failures = ?, found = ?, passes = ?, error = ? WHERE id = ?", [new Date().toISOString(), out.scanned, out.added, out.updated, out.pending, out.more ? 1 : 0, out.ignored, out.failures, found, JSON.stringify(passes), error, id ?? 0]);
+}
+
+type Read = { m: Mail; x?: Extraction; failed?: boolean };
+
+/** Fetches the body and has the AI reader extract it. A failure is not fatal: the rules file the email and the failure is counted. */
+async function readWithAi(mail: MailClient, m: Mail): Promise<Read> {
+  try {
+    const full = await mail.brief(m.id, true);
+    return { m: full, x: await extract(full) };
+  } catch (err) {
+    console.error(`AI reader failed on ${m.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return { m, failed: true };
+  }
+}
+
+/** Whether a scheduled run is due: every day, or once a week unless a long first read is still unfinished. */
+export async function due(): Promise<boolean> {
+  if (!(await getSetting("autoSync", true))) return false;
+  if ((await getSetting("syncEvery", "daily")) !== "weekly") return true;
+  const last = await getSetting<string | null>("lastGoodSync", null);
+  const unfinished = (await one<{ more: number }>("SELECT more FROM sync_runs WHERE mode = 'sync' ORDER BY id DESC LIMIT 1"))?.more;
+  return !last || !!unfinished || Date.now() - Date.parse(last) > 6.5 * 86_400_000;
+}
+
+/** Remove previously queued messages that the current rules can confidently dismiss. */
+export async function prunePendingInbox(): Promise<number> {
+  return tx(async (d) => {
+    const apps = await known(d);
+    const pending = await d.query<InboxItem>("SELECT * FROM inbox WHERE state = 'pending'");
+    let cleared = 0;
+    for (const item of pending) {
+      const mail: Mail = { id: item.gmail_id, from: item.sender, fromName: item.sender_name, subject: item.subject, snippet: item.snippet, receivedAt: Date.parse(item.received_at) };
+      // What the AI reader kept is only dropped when it is plainly noise; the rules' other doubts do not overrule it.
+      const reason = item.ai === 1 ? noise(mail) : (() => { const dec = decide(mail, apps); return dec.action === "ignore" ? dec.reason : null; })();
+      if (!reason) continue;
+      await d.query("UPDATE inbox SET state = 'ignored', kind = NULL, application_id = NULL, subject = '', snippet = '', evidence = NULL, reason = ? WHERE gmail_id = ? AND state = 'pending'", [reason, item.gmail_id]);
+      cleared++;
+    }
+    // Mail that is not about an application keeps no subject or preview.
+    await d.query("UPDATE inbox SET subject = '', snippet = '', evidence = NULL WHERE state = 'ignored' AND (subject <> '' OR snippet <> '')");
+    return cleared;
+  });
+}
+
+/** Decides one email and writes the outcome, in one transaction. With the AI reader's extraction, reconcile() decides; without, the rules do. */
+export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; failed?: boolean } = {}): Promise<void> {
+  const x = read.x;
+  if (read.failed) out.failures++;
   await tx(async (d) => {
-    const dec = decide(m, await known(d));
-    const base = { gmail_id: m.id, sender: m.from, sender_name: m.fromName, subject: m.subject, snippet: m.snippet, received_at: new Date(m.receivedAt).toISOString() };
+    const apps = await known(d);
+    const dec = x ? reconcile(x, m, apps, await threadApplication(m.threadId, d), AI.sure) : decide(m, apps);
+    const received = new Date(m.receivedAt).toISOString();
+    const base = { gmail_id: m.id, sender: m.from, sender_name: m.fromName, subject: m.subject, snippet: m.snippet, received_at: received, thread_id: m.threadId ?? null, ai: x ? 1 : read.failed ? -1 : 0, confidence: x?.confidence ?? null, evidence: x?.evidence ?? null };
+    const extra = x ? extraOf(x) : {};
     if (dec.action === "ignore") {
       out.ignored++;
       return saveInbox({ ...base, kind: null, company: null, role: null, application_id: null, state: "ignored", reason: dec.reason }, d);
     }
     if (dec.action === "create") {
-      const id = await createApplication({ company: dec.company, role: dec.role, job_id: dec.jobId, source: "email", applied_at: base.received_at.slice(0, 10) }, d);
-      await recordMail(id, dec.kind, m, d);
+      // The day a receipt arrived is the day of the application. For any other email the date is known only if the email states it.
+      const id = await createApplication({ company: dec.company, role: dec.role, job_id: dec.jobId, source: "email", applied_at: dec.appliedAt === undefined ? received.slice(0, 10) : dec.appliedAt }, d);
+      await recordMail(id, dec.kind, m, d, extra);
+      if (x) await enrich(id, x, dec.kind, d);
       out.added++;
       return saveInbox({ ...base, kind: dec.kind, company: dec.company, role: dec.role, application_id: id, state: "placed", reason: "new application" }, d);
     }
     if (dec.action === "update") {
-      await recordMail(dec.app.id, dec.kind, m, d);
+      await recordMail(dec.app.id, dec.kind, m, d, extra);
+      if (x) await enrich(dec.app.id, x, dec.kind, d);
       out.updated++;
       return saveInbox({ ...base, kind: dec.kind, company: dec.app.company, role: dec.app.role, application_id: dec.app.id, state: "placed", reason: "matched" }, d);
     }
     out.pending++;
     await saveInbox({ ...base, kind: dec.kind, company: dec.company, role: dec.role, application_id: dec.candidates.length === 1 ? (dec.candidates[0]?.id ?? null) : null, state: "pending", reason: dec.reason }, d);
   });
+}
+
+/**
+ * What the reading of the mailbox amounts to, for the audit page. "complete" is only said when the
+ * last run read everything in range, nothing failed, and no search pass was cut short.
+ */
+export async function audit() {
+  const range = await scanRange();
+  const counts = await q<{ state: string; ai: number; n: number }>("SELECT state, ai, COUNT(*)::int AS n FROM inbox GROUP BY state, ai");
+  const sum = (f: (c: { state: string; ai: number }) => boolean) => counts.filter(f).reduce((n, c) => n + c.n, 0);
+  const runs = (await q<Record<string, unknown> & { passes: string | null }>("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 20")).map((r) => ({ ...r, passes: r.passes ? (JSON.parse(r.passes) as PassReport[]) : [] }));
+  const lastSync = runs.find((r) => (r as { mode?: string }).mode !== "verify") as ({ error: string | null; more: number; failures: number; passes: PassReport[] } & Record<string, unknown>) | undefined;
+  const lastGood = await getSetting<string | null>("lastGoodSync", null);
+  const failures = sum((c) => c.ai === -1);
+  const gaps: string[] = [];
+  if (!lastGood) gaps.push("No run has read the whole range yet.");
+  if (lastSync?.error) gaps.push(`The last run stopped with an error: ${lastSync.error}`);
+  if (lastSync?.more) gaps.push("The last run ran out of time with mail still unread. Sync again to continue.");
+  if (lastSync?.passes.some((p) => !p.complete)) gaps.push("A search returned more mail than one run takes. Sync again to continue.");
+  if (failures) gaps.push(`The AI reader failed on ${failures} email${failures === 1 ? "" : "s"}; the rules filed them instead. A verification run reads them again.`);
+  const apps = await one<{ n: number; mail: number }>("SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE source = 'email')::int AS mail FROM applications");
+  return {
+    range: { from: range.from ? new Date(range.from).toISOString() : null, to: range.to ? new Date(range.to).toISOString() : null },
+    ai: aiEnabled(),
+    model: aiEnabled() ? AI.model : null,
+    lastGoodSync: lastGood,
+    verifiedAt: await getSetting<string | null>("verifiedAt", null),
+    complete: gaps.length === 0,
+    gaps,
+    retrieved: sum(() => true),
+    relevant: sum((c) => c.state !== "ignored"),
+    excluded: sum((c) => c.state === "ignored"),
+    filed: sum((c) => c.state === "placed"),
+    uncertain: sum((c) => c.state === "pending"),
+    readByAi: sum((c) => c.ai === 1),
+    failures,
+    applications: apps?.n ?? 0,
+    applicationsFromEmail: apps?.mail ?? 0,
+    merged: Number(await getSetting("mergedCount", 0)),
+    passes: PASSES.map((p) => ({ key: p.key, label: p.label, terms: p.terms.length })),
+    runs,
+    excludedMail: await q("SELECT gmail_id, sender, sender_name, received_at, reason, ai FROM inbox WHERE state = 'ignored' ORDER BY received_at DESC LIMIT 150"),
+    failedMail: await q("SELECT gmail_id, sender, sender_name, subject, received_at, state FROM inbox WHERE ai = -1 ORDER BY received_at DESC LIMIT 50"),
+  };
+}
+
+/** Puts an email Lookly had set aside back in front of the person. */
+export async function restoreMail(gmailId: string): Promise<boolean> {
+  const rows = await q("UPDATE inbox SET state = 'pending', reason = 'you asked to look at it again', subject = CASE WHEN subject = '' THEN '(open it in Gmail to read it)' ELSE subject END WHERE gmail_id = ? AND state = 'ignored' RETURNING gmail_id", [gmailId]);
+  return rows.length > 0;
 }
 
 export async function lastRuns(n = 8) {
@@ -110,7 +274,7 @@ export async function lastRuns(n = 8) {
 export function startScheduler(log: (s: string) => void): () => void {
   const tick = async () => {
     try {
-      if (!(await getSetting("autoSync", true))) return;
+      if (!(await due())) return;
       const [h, m] = (await getSetting("syncTime", SYNC.defaultTime as string)).split(":").map(Number);
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h ?? 8, m ?? 0);

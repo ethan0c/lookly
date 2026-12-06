@@ -10,12 +10,28 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DATA_DIR, DATABASE_URL, HOSTED, SYNC } from "./config.js";
 
-export type Status = "applied" | "action" | "assessment" | "interview" | "offer" | "rejected" | "closed" | "withdrawn";
-export type Stage = "application" | "assessment" | "interview" | "offer";
-export type EventKind = "applied" | "confirmation" | "assessment" | "interview" | "offer" | "rejection" | "action" | "note" | "status";
-
-export const STATUSES: Status[] = ["applied", "action", "assessment", "interview", "offer", "rejected", "closed", "withdrawn"];
-export const STAGES: Stage[] = ["application", "assessment", "interview", "offer"];
+/**
+ * Where an application stands now. "review" is set by hand (the employer said it is under review);
+ * every other value follows from the latest event that says something.
+ */
+export const STATUSES = [
+  "applied", "review", "action", "assessment", "assessment_done", "recruiter", "interview", "interview_scheduled", "interview_done",
+  "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejected", "withdrawn", "closed",
+] as const;
+export type Status = (typeof STATUSES)[number];
+/** The furthest point an application reached. It only ever moves forward. */
+export const STAGES = ["application", "assessment", "interview", "final", "offer"] as const;
+export type Stage = (typeof STAGES)[number];
+export const EVENT_KINDS = [
+  "applied", "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "recruiter", "interview", "interview_scheduled",
+  "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed",
+  "withdrawal", "note", "status", "merged",
+] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+/** Statuses that still wait on the employer or on the person. */
+export const OPEN: Status[] = ["applied", "review", "action", "assessment", "assessment_done", "recruiter", "interview", "interview_scheduled", "interview_done", "final_round", "offer"];
+export const EMPLOYMENT = ["internship", "full_time", "contract", "part_time", "other"] as const;
+export type Employment = (typeof EMPLOYMENT)[number];
 
 export type Application = {
   id: number;
@@ -36,9 +52,57 @@ export type Application = {
   jev_id: string | null;
   starred: number;
   created_at: string;
+  employment_type: Employment | null;
+  recruiter_name: string | null;
+  recruiter_email: string | null;
+  /** Pay the employer actually offered, as the email states it. Never an estimate. */
+  offer_comp: string | null;
+  /** JSON list of other titles and job ids this application answers to, from merged duplicates. */
+  also_known: string | null;
 };
 
-export type Event = { id: number; application_id: number; kind: EventKind; at: string; subject: string | null; sender: string | null; gmail_id: string | null; detail: string | null };
+export type Event = {
+  id: number;
+  application_id: number;
+  kind: EventKind;
+  /** When the email arrived (or when the person wrote the note). */
+  at: string;
+  subject: string | null;
+  sender: string | null;
+  gmail_id: string | null;
+  detail: string | null;
+  thread_id: string | null;
+  /** The day the thing itself happens or happened (an interview's date), when the email states it. */
+  occurs_at: string | null;
+  /** A short quote from the email that supports the event. */
+  evidence: string | null;
+  confidence: number | null;
+  platform: string | null;
+  round: string | null;
+};
+
+export type Compensation = {
+  id: number;
+  company: string;
+  company_key: string;
+  role: string | null;
+  level: string | null;
+  employment_type: Employment;
+  hourly: number | null;
+  base: number | null;
+  stock: number | null;
+  bonus: number | null;
+  total: number | null;
+  currency: string;
+  location: string | null;
+  year: number | null;
+  source_url: string | null;
+  source_name: string | null;
+  retrieved_at: string;
+  confidence: "high" | "medium" | "low";
+  origin: "manual" | "research" | "import";
+  note: string | null;
+};
 
 export type InboxItem = {
   gmail_id: string;
@@ -53,6 +117,11 @@ export type InboxItem = {
   application_id: number | null;
   state: "pending" | "placed" | "ignored";
   reason: string;
+  thread_id?: string | null;
+  /** 1 read by the AI, 0 by the rules, -1 the AI failed and the rules stood in. */
+  ai?: number;
+  confidence?: number | null;
+  evidence?: string | null;
 };
 
 export type Param = string | number | null;
@@ -121,6 +190,53 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, verifier TEXT NOT NULL, purpose TEXT NOT NULL, return_to TEXT NOT NULL, created_at BIGINT NOT NULL);
+  CREATE TABLE IF NOT EXISTS compensation (
+    id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    company TEXT NOT NULL,
+    company_key TEXT NOT NULL,
+    role TEXT,
+    level TEXT,
+    employment_type TEXT NOT NULL,
+    hourly DOUBLE PRECISION,
+    base DOUBLE PRECISION,
+    stock DOUBLE PRECISION,
+    bonus DOUBLE PRECISION,
+    total DOUBLE PRECISION,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    location TEXT,
+    year INTEGER,
+    source_url TEXT,
+    source_name TEXT,
+    retrieved_at TEXT NOT NULL,
+    confidence TEXT NOT NULL DEFAULT 'medium',
+    origin TEXT NOT NULL DEFAULT 'manual',
+    note TEXT
+  );
+  CREATE INDEX IF NOT EXISTS compensation_company ON compensation(company_key, employment_type);
+  ALTER TABLE applications ADD COLUMN IF NOT EXISTS employment_type TEXT;
+  ALTER TABLE applications ADD COLUMN IF NOT EXISTS recruiter_name TEXT;
+  ALTER TABLE applications ADD COLUMN IF NOT EXISTS recruiter_email TEXT;
+  ALTER TABLE applications ADD COLUMN IF NOT EXISTS offer_comp TEXT;
+  ALTER TABLE applications ADD COLUMN IF NOT EXISTS also_known TEXT;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS thread_id TEXT;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS occurs_at TEXT;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS evidence TEXT;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS platform TEXT;
+  ALTER TABLE events ADD COLUMN IF NOT EXISTS round TEXT;
+  ALTER TABLE inbox ADD COLUMN IF NOT EXISTS thread_id TEXT;
+  ALTER TABLE inbox ADD COLUMN IF NOT EXISTS ai INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE inbox ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION;
+  ALTER TABLE inbox ADD COLUMN IF NOT EXISTS evidence TEXT;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS found INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS ignored INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS failures INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS ai INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS mode TEXT NOT NULL DEFAULT 'sync';
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS range_from TEXT;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS range_to TEXT;
+  ALTER TABLE sync_runs ADD COLUMN IF NOT EXISTS passes TEXT;
+  CREATE INDEX IF NOT EXISTS events_thread ON events(thread_id);
   CREATE INDEX IF NOT EXISTS events_app ON events(application_id, at);
   CREATE INDEX IF NOT EXISTS inbox_state ON inbox(state, received_at);
 `;

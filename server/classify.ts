@@ -7,9 +7,14 @@
  * of, so it has to pull a company and a role out of the email itself.
  */
 
-export type Kind = "confirmation" | "rejection" | "assessment" | "interview" | "offer" | "action";
+/** What one email says happened. The rules below find the first six; the rest need the AI reader (server/ai.ts). */
+export const KINDS = [
+  "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "recruiter", "interview", "interview_scheduled",
+  "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal",
+] as const;
+export type Kind = (typeof KINDS)[number];
 
-export type Mail = { id: string; from: string; fromName: string; subject: string; snippet: string; receivedAt: number };
+export type Mail = { id: string; from: string; fromName: string; subject: string; snippet: string; receivedAt: number; threadId?: string | null; body?: string };
 
 const RULES: [Kind, RegExp][] = [
   ["rejection", /unfortunately|regret to inform|\bnot (?:be )?(?:moving|proceeding|going) forward|decided (?:not to|to not|against) (?:mov|proceed|continu|go|pursu)|(?:move|moving|proceed|proceeding|go|going) (?:forward|ahead) with (?:an)?other (?:candidate|applicant)s?|pursu(?:e|ing) other (?:candidate|applicant)s|\b(?:not|n['’]t) (?:been )?selected\b|will not be (?:moving|proceeding|continuing)|no longer (?:under consideration|being considered)|position has been filled|unable to offer|not able to offer you/i],
@@ -17,7 +22,7 @@ const RULES: [Kind, RegExp][] = [
   ["interview", /(schedule|book|set up|arrange)\b[^.]{0,40}\b(interview|call|chat|conversation)|invit(e|ed|ation)\b[^.]{0,40}\binterview|interview (invitation|request|availability|confirmation)|your availability|phone screen|would like to (speak|talk|meet) with you|next round/i],
   ["assessment", /assessment|coding (challenge|test|exercise)|online (test|assessment)|hackerrank|codesignal|codility|take[- ]home|technical (test|exercise|challenge)/i],
   ["action", /(additional|supplemental) (form|information|questions)|complete your application|action required|finish your application/i],
-  ["confirmation", /thank(s| you) for (applying|your (application|interest))|application (has been |was |is )?(received|submitted)|(received|got) your application|we('ve| have) received|successfully (applied|submitted)|application confirmation|we got it|your application to|thanks for applying/i],
+  ["confirmation", /thank(s| you) for (applying|your (application|interest))|application (has been |was |is )?(received|submitted)|(received|got) your application|we('ve| have) received (?:your|the) application|successfully (applied|submitted)|application confirmation|we got it|your application to|thanks for applying/i],
 ];
 
 /** The kind of email the words point to. Null when no rule fits, "unclear" when two kinds do. */
@@ -39,6 +44,11 @@ export function kindOf(subject: string, snippet: string): Kind | "unclear" | nul
 const NOISE_SENDERS = /jobalerts|jobs-noreply@linkedin|messages-noreply@linkedin|@indeed\.com$|@(?:e\.)?glassdoor|joinhandshake\.com$|@ziprecruiter|@simplify\.jobs$|@wellfound|@hired\.com|newsletter|@substack|@medium\.com/i;
 const NOISE_SUBJECTS = /new jobs? (?:for you|match|alert)|jobs? (?:you may|you might) (?:like|be interested)|recommended jobs|job alert|is hiring|\bhiring now\b|webinar|newsletter|career fair|info session|\bevent\b.*\bregist|your (?:weekly|daily) digest|people viewed your profile/i;
 const REDDIT_MAIL = /@(?:[a-z0-9-]+\.)*(?:reddit\.com|redditmail\.com)$/i;
+const SOCIAL_MAIL = /^(?:updates-noreply|messages-noreply)@linkedin\.com$/i;
+const NON_JOB_SUBJECT = /\b(?:zelle|credit cards?|debit cards?|bank statements?|payments?|transactions?|deposits?|autopay|reset password|password reset|account data|shop with points|rewards?|your order|amazon order)\b/i;
+const JOB_CONTEXT = /\b(?:application|applying|applied|applicant|job|position|role|interview|assessment|recruiting|recruiter|hiring|candidate|careers?|employment|internship|offer letter|resume|résumé|cv)\b/i;
+const RESUME_CONTEXT = /\b(?:resume|résumé|cv)\b/i;
+const CAREER_SENDER = /\b(?:careers?|recruiting|recruitment|talent acquisition|hiring)\b/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 const SUFFIX = /\b(inc|llc|ltd|corp|corporation|co|company|gmbh|ulc|plc|technologies|technology|group|holdings)\b/g;
@@ -98,6 +108,11 @@ const ROLE_WORDS = /intern|engineer|developer|analyst|scientist|program|co-?op|a
 
 /** The role an email names, or null. Only a phrase that looks like a job title counts. */
 export function roleOf(m: Pick<Mail, "subject" | "snippet">, company: string | null): string | null {
+  const submittedTitle = /^Application Submitted\s*[-–:]\s*(.+?)\s+on\s+[\w .&'-]+$/i.exec(m.subject)?.[1];
+  if (submittedTitle) {
+    const role = tidy(submittedTitle);
+    if (role.length >= 3 && role.split(" ").length <= 14) return role;
+  }
   for (const re of ROLE_PATTERNS) {
     for (const text of [m.subject, m.snippet]) {
       const hit = re.exec(text)?.[1];
@@ -118,7 +133,7 @@ export function jobIdOf(m: Pick<Mail, "subject" | "snippet">): string | null {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export type Known = { id: number; company: string; role: string; job_id: string | null; applied_at: string | null };
+export type Known = { id: number; company: string; role: string; job_id: string | null; applied_at: string | null; also_known?: string | null };
 
 /**
  * The applications an email could be about: the company is named by the sender, the sender's domain,
@@ -148,25 +163,40 @@ export function pickByRole(m: Mail, role: string | null, jobId: string | null, a
 
 export type Decision =
   | { action: "ignore"; reason: string }
-  | { action: "create"; kind: Kind; company: string; role: string; jobId: string | null }
+  | { action: "create"; kind: Kind; company: string; role: string; jobId: string | null; appliedAt?: string | null }
   | { action: "update"; kind: Kind; app: Known }
   | { action: "review"; kind: Kind | null; company: string | null; role: string | null; candidates: Known[]; reason: string };
+
+/**
+ * Mail that is plainly not about an application, told from the sender, subject and preview alone.
+ * Such mail is dropped before its body is fetched or anything is sent to the AI reader.
+ */
+export function noise(m: Mail): string | null {
+  if (REDDIT_MAIL.test(m.from)) return "a Reddit post or notification";
+  if (SOCIAL_MAIL.test(m.from)) return "a social notification";
+  if (NON_JOB_SUBJECT.test(m.subject)) return "an account or shopping notification";
+  if (!JOB_CONTEXT.test(`${m.subject} ${m.snippet}`) && !CAREER_SENDER.test(`${m.fromName} ${m.from}`)) return "no job application context";
+  if (NOISE_SUBJECTS.test(m.subject) || (NOISE_SENDERS.test(m.from) && kindOf(m.subject, m.snippet) === null)) return "a job alert or newsletter";
+  return null;
+}
 
 /**
  * What to do with one email. Sure cases go straight on the record; anything doubtful waits for the
  * person in the inbox, with the best guess filled in. A guess is never written as fact.
  */
 export function decide(m: Mail, apps: Known[]): Decision {
-  if (REDDIT_MAIL.test(m.from)) return { action: "ignore", reason: "a Reddit post or notification" };
+  const junk = noise(m);
+  if (junk) return { action: "ignore", reason: junk };
   const kind = kindOf(m.subject, m.snippet);
-  if (NOISE_SUBJECTS.test(m.subject) || (NOISE_SENDERS.test(m.from) && kind === null))
-    return { action: "ignore", reason: "a job alert or newsletter" };
   const company = companyOf(m);
   const role = roleOf(m, company);
   const jobId = jobIdOf(m);
   const candidates = candidatesFor(m, company, apps).filter((a) => !jobId || !a.job_id || a.job_id.toLowerCase() === jobId.toLowerCase());
   if (kind === null) {
-    if (!candidates.length) return { action: "ignore", reason: "not about an application" };
+    if (!candidates.length) {
+      if (RESUME_CONTEXT.test(m.subject)) return { action: "review", kind: null, company, role, candidates, reason: "resume correspondence; which application is this for?" };
+      return { action: "ignore", reason: "not about an application" };
+    }
     return { action: "review", kind: null, company, role, candidates, reason: "it mentions a company you applied to, but not what happened" };
   }
   if (kind === "unclear") return { action: "review", kind: null, company, role, candidates, reason: "it reads as more than one thing (for example an interview and a rejection)" };
@@ -190,4 +220,151 @@ export function decide(m: Mail, apps: Known[]): Decision {
     return { action: "review", kind, company, role, candidates, reason: `you have ${candidates.length} applications at ${candidates[0]?.company ?? "this company"} and the email does not say which` };
   }
   return { action: "review", kind, company, role, candidates: [], reason: company ? `no application to ${company} is on file yet` : "the company is not named" };
+}
+
+/* ── the AI reader's answer, reconciled ─────────────────────────────
+   server/ai.ts turns one email into an Extraction. Everything below is plain code: which application
+   the email belongs to is decided here, by rules that can be tested, never by the model. */
+
+export const CLASSES = [
+  "application_confirmation", "application_incomplete", "assessment_invitation", "assessment_reminder", "assessment_completed", "recruiter_outreach",
+  "interview_invitation", "interview_scheduled", "interview_completed", "interview_rescheduled", "rejection", "offer", "offer_accepted", "offer_declined",
+  "offer_expired", "position_closed", "withdrawal", "unrelated",
+] as const;
+export type Class = (typeof CLASSES)[number];
+
+export type Extraction = {
+  classification: Class;
+  /** The employer the application is with, not the service that sent or forwarded the email. */
+  company: string | null;
+  /** The sender or forwarding service as the email shows it, when that differs from the employer. */
+  via: string | null;
+  job_title: string | null;
+  job_id: string | null;
+  employment_type: "internship" | "full_time" | "contract" | "part_time" | "other" | null;
+  location: string | null;
+  /** YYYY-MM-DD the application was submitted, only when the email states it. */
+  application_date: string | null;
+  /** YYYY-MM-DD of the thing the email is about (interview day, assessment deadline, offer expiry), only when stated. */
+  event_date: string | null;
+  assessment_platform: string | null;
+  interview_round: string | null;
+  rejection_reason: string | null;
+  offered_compensation: string | null;
+  recruiter_name: string | null;
+  recruiter_email: string | null;
+  confidence: number;
+  /** A short quote from the email that supports the classification. */
+  evidence: string | null;
+};
+
+const KIND_OF: Record<Exclude<Class, "unrelated">, Kind> = {
+  application_confirmation: "confirmation",
+  application_incomplete: "action",
+  assessment_invitation: "assessment",
+  assessment_reminder: "assessment_reminder",
+  assessment_completed: "assessment_done",
+  recruiter_outreach: "recruiter",
+  interview_invitation: "interview",
+  interview_scheduled: "interview_scheduled",
+  interview_completed: "interview_done",
+  interview_rescheduled: "interview_rescheduled",
+  rejection: "rejection",
+  offer: "offer",
+  offer_accepted: "offer_accepted",
+  offer_declined: "offer_declined",
+  offer_expired: "offer_expired",
+  position_closed: "closed",
+  withdrawal: "withdrawal",
+};
+
+const FINAL = /\b(final|super ?day|on-?site|last round|virtual onsite)\b/i;
+/** The event an extraction stands for. An interview email for a final round is a final round. */
+export function kindFrom(x: Pick<Extraction, "classification" | "interview_round">): Kind | null {
+  if (x.classification === "unrelated") return null;
+  const k = KIND_OF[x.classification];
+  return (k === "interview" || k === "interview_scheduled") && x.interview_round && FINAL.test(x.interview_round) ? "final_round" : k;
+}
+
+/** "Amazon.jobs", "IBM Careers", "Microsoft Recruiting", "Google Careers Team" → the employer's own name. */
+export function canonicalCompany(name: string): string {
+  const bare = name.replace(/\.(jobs|careers|com|io|ai|co)\b/gi, " ").replace(NAME_NOISE, " ").replace(/@.*/, "");
+  return tidy(bare) || tidy(name);
+}
+
+/** A job title as it is compared: no season, year, requisition number or filler, "internship" as "intern". */
+export function roleKey(role: string): string {
+  return norm(role)
+    .replace(/\b(19|20)\d{2}\b/g, " ")
+    .replace(/\b(summer|fall|autumn|winter|spring|start|starts|new grad(uate)?|us|usa|remote|hybrid|the|a|an|of|for|and|position|role|opportunity|program)\b/g, " ")
+    .replace(/\binternship\b/g, "intern")
+    .replace(/\b(?:r|jr|req)?\d{4,}\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** How alike two titles are, 0 to 1, by the words they share. */
+export function roleLikeness(a: string, b: string): number {
+  const x = new Set(roleKey(a).split(" ").filter(Boolean));
+  const y = new Set(roleKey(b).split(" ").filter(Boolean));
+  if (!x.size || !y.size) return 0;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both / (x.size + y.size - both);
+}
+
+const names = (a: Known): string[] => {
+  try {
+    return [a.role, ...((a.also_known ? JSON.parse(a.also_known) : []) as string[])];
+  } catch {
+    return [a.role];
+  }
+};
+const sameId = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+/** Titles at or above SAME are one job; between MAYBE and SAME a person decides. */
+const SAME = 0.8;
+const MAYBE = 0.5;
+
+/**
+ * Which application an extracted email belongs to. In order: the company and the requisition number;
+ * the Gmail thread; the company and the title. Two roles at one company stay two applications, and so
+ * do two requisition numbers under one title. A match that is only likely waits for the person.
+ * @param threadApp the application that already holds an email from the same Gmail thread, if any
+ */
+export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Known | null, sure: number): Decision {
+  const kind = kindFrom(x);
+  if (!kind) return { action: "ignore", reason: "not about an application of yours" };
+  const company = x.company ? canonicalCompany(x.company) : null;
+  const role = x.job_title ? tidy(x.job_title) : null;
+  const jobId = x.job_id ? x.job_id.trim() : null;
+  const at = company ? apps.filter((a) => companyKey(canonicalCompany(a.company)) === companyKey(company)) : [];
+  const review = (reason: string, candidates: Known[] = at): Decision => ({ action: "review", kind, company, role, candidates, reason });
+  if (x.confidence < sure) return review("the reading is not certain enough to file on its own", threadApp ? [threadApp] : at);
+
+  const byId = jobId ? at.filter((a) => names(a).some((n) => sameId(n, jobId)) || sameId(a.job_id, jobId)) : [];
+  if (byId.length === 1 && byId[0]) return { action: "update", kind, app: byId[0] };
+  // A different requisition number is a different application, whatever the title says.
+  const open = at.filter((a) => !jobId || !a.job_id || sameId(a.job_id, jobId));
+
+  if (threadApp && (!company || companyKey(canonicalCompany(threadApp.company)) === companyKey(company)) && (!jobId || !threadApp.job_id || sameId(threadApp.job_id, jobId))) {
+    const alike = role ? Math.max(...names(threadApp).map((n) => roleLikeness(n, role))) : 1;
+    if (alike >= MAYBE) return { action: "update", kind, app: threadApp };
+  }
+
+  if (role) {
+    const scored = open.map((a) => ({ a, s: Math.max(...names(a).map((n) => (roleKey(n) === roleKey(role) ? 1 : roleLikeness(n, role)))) })).sort((p, q) => q.s - p.s);
+    const same = scored.filter((p) => p.s >= SAME);
+    if (same.length === 1 && same[0]) return { action: "update", kind, app: same[0].a };
+    if (same.length > 1) return review(`${same.length} applications at ${company} carry this title and the email gives no job id`, same.map((p) => p.a));
+    const maybe = scored.filter((p) => p.s >= MAYBE);
+    if (maybe.length) return review(`it may be your ${maybe[0]?.a.role} application, or a separate one`, maybe.map((p) => p.a));
+    if (!company) return review("the company is not named", []);
+    // A named company and role with nothing like it on file: an application Lookly had not seen yet.
+    return { action: "create", kind, company, role, jobId, appliedAt: x.application_date ?? (kind === "confirmation" ? new Date(m.receivedAt).toISOString().slice(0, 10) : null) };
+  }
+
+  if (!company) return review("the company is not named", threadApp ? [threadApp] : []);
+  if (open.length === 1 && open[0]) return { action: "update", kind, app: open[0] };
+  if (open.length > 1) return review(`you have ${open.length} applications at ${company} and the email does not say which`, open);
+  return review(`no application to ${company} is on file and the email does not name the role`, []);
 }

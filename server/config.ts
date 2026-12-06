@@ -51,6 +51,24 @@ export const SYNC = {
   lockMs: 5 * 60_000,
 } as const;
 
+export const AI = {
+  /** Set ANTHROPIC_API_KEY to have Claude read job emails. Without it the rules in classify.ts decide. */
+  enabled: !!process.env.ANTHROPIC_API_KEY && process.env.LOOKLY_AI !== "off",
+  /** claude-haiku-5-5 costs about a fortieth as much per email; set LOOKLY_AI_MODEL to use it. */
+  model: process.env.LOOKLY_AI_MODEL ?? "claude-opus-5-5",
+  /** Body text sent per email. Longer mail is cut at a sentence boundary, never mid-word. */
+  bodyChars: 6000,
+  /** Below this confidence an email waits in the inbox for the person. */
+  sure: 0.7,
+  concurrency: 6,
+} as const;
+
+export const SHEETS = {
+  /** Lets Lookly create spreadsheets and edit only the ones it created. It cannot see other Drive files. */
+  scope: "https://www.googleapis.com/auth/drive.file",
+  api: "https://sheets.googleapis.com/v4/spreadsheets",
+} as const;
+
 export const GMAIL = {
   scope: "https://www.googleapis.com/auth/gmail.readonly",
   authUrl: "https://accounts.google.com/o/oauth2/v2/auth",
