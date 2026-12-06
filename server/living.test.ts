@@ -80,3 +80,21 @@ test("figures better than the person's offer are marked on their applications", 
   assert.ok((pay["Bigco"]?.vs ?? 0) > 0);
   assert.ok((pay["Smallco"]?.vs ?? 0) < 0);
 });
+
+test("full-time figures are judged at a new graduate's level", async () => {
+  const { levelFit } = await import("./pay.js");
+  assert.equal(levelFit("L3", "Software Engineer"), "entry");
+  assert.equal(levelFit("New Grad", null), "entry");
+  assert.equal(levelFit("SDE I", null, "Amazon"), "entry");
+  assert.equal(levelFit("L4", null, "Amazon"), "entry");
+  assert.equal(levelFit("L4", null, "Google"), "above");
+  assert.equal(levelFit("Senior Software Engineer", null), "above");
+  assert.equal(levelFit("Software Engineer II", null), "above");
+  assert.equal(levelFit("Software Engineer I", null), "entry");
+  assert.equal(levelFit(null, "Software Engineer"), "unknown");
+  // Research drops a full-time figure for a higher level.
+  const seen = new Set(["https://www.levels.fyi/companies/x/"]);
+  const fig = { found: true, same_kind: true, role: "Software Engineer", level: "L5", hourly: null, monthly: null, base: 200000, stock: null, bonus: null, total: 300000, currency: "USD", location: "Seattle", year: 2026, source_url: "https://www.levels.fyi/companies/x/", source_name: "Levels.fyi", confidence: "medium" as const, note: null, housing: null, housing_stipend: null, housing_stipend_per: null, signing: null, perks: null };
+  assert.equal(checked(fig, "full_time", "base $200,000, total $300,000", seen, "Google"), null);
+  assert.equal(checked({ ...fig, level: "L3" }, "full_time", "base $200,000, total $300,000", seen, "Google")?.total, 300000);
+});

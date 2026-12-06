@@ -1,4 +1,5 @@
 import { JevInfo } from "./JevInfo";
+import { OffersCard } from "./Offers";
 import { useEffect, useRef, useState } from "react";
 import { Bot, CalendarRange, Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Sheet, ShieldCheck, Wand2 } from "../icons";
 import { api, type AppState } from "../api";
@@ -138,6 +139,8 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
           <div className="page-sub">{state.mode === "hosted" ? `Signed in as ${state.owner}. Your data is in this project's Postgres database.` : "Running on your Mac."}</div>
         </div>
       </div>
+
+      <OffersCard />
 
       <div className="card">
         <div className="card-body" style={{ padding: "4px 24px" }}>

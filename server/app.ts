@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { AI, AUTH, HOSTED, SERVER, SYNC, publicOrigin } from "./config.js";
 import { EMPLOYMENT, getSetting, one, q, setSetting, STAGES, STATUSES, type Application, type Compensation } from "./db.js";
-import { aiEnabled, research } from "./ai.js";
+import { aiEnabled, readOffer, research } from "./ai.js";
 import { canonicalCompany, companyKey, KINDS } from "./classify.js";
 import { STAGE_LABEL, STATUS_LABEL, toSheets, toXlsx, workbook } from "./export.js";
 import * as gmail from "./gmail.js";
@@ -19,7 +19,7 @@ import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
 import { audit, cancelSync, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
 import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication, ignoreEmployer } from "./tracker.js";
-import { projectPay, targetYear } from "./pay.js";
+import { levelFit, projectPay, targetYear } from "./pay.js";
 import { bestOffers, headline, kept } from "./living.js";
 
 const PORT = SERVER.port;
@@ -235,12 +235,14 @@ route("GET", "/api/compensation", async () => {
     const h = headline(c);
     const p = h ? projectPay({ ...h, year: c.year, confidence: c.confidence, origin: c.origin }) : null;
     const keep = h ? kept({ amount: p?.amount ?? h.amount, unit: h.unit }, c.location, c) : null;
-    return { ...c, projected: p ? { amount: p.amount, ...p.projected } : null, keep };
+    // Full-time figures are for a new graduate's level; one for a higher level is shown but not compared.
+    const fit = c.employment_type === "full_time" && !c.offer ? levelFit(c.level, c.role, c.company) : null;
+    return { ...c, projected: p ? { amount: p.amount, ...p.projected } : null, keep, fit };
   });
   const offers = bestOffers(rows);
   const compared = rows.map((c) => {
     const o = offers[c.employment_type];
-    return { ...c, vs: o && c.keep && o.id !== c.id ? Math.round((c.keep.amount - o.keep.amount) * 100) / 100 : null };
+    return { ...c, vs: o && c.keep && o.id !== c.id && c.fit !== "above" ? Math.round((c.keep.amount - o.keep.amount) * 100) / 100 : null };
   });
   return { rows: compared, offers, applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled(), target: targetYear() };
 });
@@ -252,6 +254,99 @@ route("PATCH", "/api/compensation/:id", async ({ params, body }) => {
   return row;
 });
 route("POST", "/api/compensation", async ({ body }) => savePay(Pay.parse(body), "manual"));
+// Changes a figure the person entered, such as one of their offers.
+route("PUT", "/api/compensation/:id", async ({ params, body }) => {
+  const p = Pay.parse(body);
+  if (p.hourly === null && p.base === null && p.total === null) throw new HttpError(400, "Give an hourly figure, a base salary or a total.");
+  const company = canonicalCompany(p.company);
+  const row = await one<Compensation>(
+    `UPDATE compensation SET company = ?, company_key = ?, role = ?, level = ?, employment_type = ?, hourly = ?, base = ?, stock = ?, bonus = ?, total = ?, location = ?, year = ?, source_name = ?, confidence = ?, note = ?, offer = ?, housing = ?, housing_value = ?, signing = ?, perks = ?
+     WHERE id = ? AND origin = 'manual' RETURNING *`,
+    [company, companyKey(company), p.role, p.level, p.employment_type, p.hourly, p.base, p.stock, p.bonus, p.total, p.location, p.year, p.source_name, p.confidence, p.note, p.offer ? 1 : 0, p.housing, p.housing === "stipend" ? p.housing_value : null, p.signing, p.perks, idOf(params)],
+  );
+  if (!row) throw new HttpError(404, "Only a figure you entered can be changed.");
+  return row;
+});
+// Reads an uploaded offer letter into the fields of an offer, for the person to check. The file is not kept.
+route("POST", "/api/offers/read", async ({ body }) => {
+  if (!aiEnabled()) throw new HttpError(400, "Reading a letter needs the AI reader. Set ANTHROPIC_API_KEY, or fill the offer in by hand.");
+  const { name, data } = z.object({ name: z.string().max(200), data: z.string().max(5_500_000) }).parse(body);
+  if (!/\.(pdf|png|jpe?g|webp|txt|eml|html?|md)$/i.test(name)) throw new HttpError(400, "Upload a PDF, an image, or a text or email file.");
+  try {
+    const read = await readOffer(name, Buffer.from(data, "base64"));
+    if (!read) throw new HttpError(422, "That does not read as an offer letter. Fill the offer in by hand.");
+    return read;
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(502, `The letter could not be read: ${e instanceof Error ? e.message : String(e)}`);
+  }
+});
+
+/* ── compare ──────────────────────────────────────────────── */
+
+// An offer that might be made: kept with the comparison, never mixed into the pay on file.
+const Choice = z.object({
+  id: z.string().min(1).max(40),
+  kind: z.enum(["internship", "full_time"]),
+  company: z.string().min(1).max(120),
+  role: z.string().max(200).nullable().default(null),
+  amount: z.number().positive().max(10_000_000),
+  location: z.string().max(120).nullable().default(null),
+  housing: z.enum(["provided", "stipend", "home", "none"]).nullable().default(null),
+  housing_value: z.number().positive().max(100_000).nullable().default(null),
+  signing: z.number().positive().max(1_000_000).nullable().default(null),
+  perks: z.string().max(200).nullable().default(null),
+});
+// Where the person is headed: what the level for full-time roles is judged on.
+const Path = z.object({
+  job: z.string().max(120).nullable().default(null),
+  jobUntil: z.string().max(40).nullable().default(null),
+  graduation: z.string().max(40).nullable().default(null),
+});
+const Compare = z.object({ hypotheticals: z.array(Choice).max(40), path: Path });
+type Kind = "internship" | "full_time";
+
+async function comparison() {
+  const saved = Compare.safeParse(await getSetting<unknown>("compare", null));
+  const { hypotheticals, path } = saved.success ? saved.data : { hypotheticals: [], path: Path.parse({}) };
+  const comp = await q<Compensation>("SELECT * FROM compensation");
+  const kinds: Kind[] = ["internship", "full_time"];
+  const items = [
+    ...comp.flatMap((c) => {
+      const h = headline(c);
+      if (!c.offer || !h || !kinds.includes(c.employment_type as Kind)) return [];
+      return [{ id: `o${c.id}`, source: "offer" as const, kind: c.employment_type as Kind, company: c.company, role: c.role, amount: h.amount, unit: h.unit, location: c.location, housing: c.housing, housing_value: c.housing_value, signing: c.signing, perks: c.perks, keep: kept(h, c.location, c) }];
+    }),
+    ...hypotheticals.map((x) => {
+      const unit = x.kind === "full_time" ? ("year" as const) : ("hour" as const);
+      return { ...x, source: "hypothetical" as const, unit, keep: kept({ amount: x.amount, unit }, x.location, x) };
+    }),
+  ];
+  // What everything is measured against: the best real offer of each kind.
+  const best: Partial<Record<Kind, string>> = {};
+  for (const k of kinds) {
+    const top = items.filter((i) => i.kind === k && i.source === "offer").sort((a, b) => b.keep.amount - a.keep.amount)[0];
+    if (top) best[k] = top.id;
+  }
+  const withVs = items.map((i) => {
+    const b = items.find((x) => x.id === best[i.kind]);
+    return { ...i, vs: b && b.id !== i.id ? Math.round((i.keep.amount - b.keep.amount) * 100) / 100 : null };
+  });
+  // Figures on file to start a hypothetical from: full-time ones only at a new graduate's level.
+  const figures = comp.flatMap((c) => {
+    const h = headline(c);
+    if (c.offer || !h || !kinds.includes(c.employment_type as Kind)) return [];
+    if (c.employment_type === "full_time" && levelFit(c.level, c.role, c.company) === "above") return [];
+    const p = projectPay({ ...h, year: c.year, confidence: c.confidence, origin: c.origin });
+    return [{ id: c.id, kind: c.employment_type as Kind, company: c.company, role: c.role, level: c.level, amount: p?.amount ?? h.amount, location: c.location, housing: c.housing, housing_value: c.housing_value, signing: c.signing, perks: c.perks }];
+  });
+  return { items: withVs, best, path, hypotheticals, figures: figures.sort((a, b) => a.company.localeCompare(b.company)), summer: targetYear() };
+}
+route("GET", "/api/compare", comparison);
+route("PUT", "/api/compare", async ({ body }) => {
+  await setSetting("compare", Compare.parse(body));
+  return comparison();
+});
 route("DELETE", "/api/compensation/:id", async ({ params }) => {
   await q("DELETE FROM compensation WHERE id = ?", [idOf(params)]);
   return { ok: true };

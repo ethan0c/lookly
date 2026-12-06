@@ -3,7 +3,7 @@
  */
 import { getSetting, one, q, setSetting, tx, OPEN, STAGES, STATUSES, type Application, type Compensation, type Db, type Employment, type Event, type EventKind, type InboxItem, type Stage, type Status } from "./db.js";
 import { companyKey, canonicalCompany, placeKey, roleKey, type Extraction, type Kind, type Known } from "./classify.js";
-import { projectPay, targetYear, type Projection } from "./pay.js";
+import { levelFit, projectPay, targetYear, type Projection } from "./pay.js";
 import { bestOffers, headline, kept, type Keep, type Offer, type Perks } from "./living.js";
 
 const STATUS_OF: Partial<Record<EventKind, Status>> = {
@@ -123,7 +123,8 @@ function payFor(a: Application, kind: Employment | null, comp: Compensation[], o
   const want = kind ?? "full_time";
   // An offer made to the person comes first, then anything else they entered, then the newest, then the best sourced.
   const mine = (c: Compensation) => (c.offer ? 2 : c.origin === "manual" ? 1 : 0);
-  const rows = comp.filter((c) => c.company_key === key && c.employment_type === want).sort((x, y) => mine(y) - mine(x) || (y.year ?? 0) - (x.year ?? 0) || (CONF[y.confidence] ?? 0) - (CONF[x.confidence] ?? 0));
+  // A full-time figure for a level above a new graduate's is not this person's pay, and is passed over.
+  const rows = comp.filter((c) => c.company_key === key && c.employment_type === want && !(want === "full_time" && !c.offer && levelFit(c.level, c.role, c.company) === "above")).sort((x, y) => mine(y) - mine(x) || (y.year ?? 0) - (x.year ?? 0) || (CONF[y.confidence] ?? 0) - (CONF[x.confidence] ?? 0));
   // The summer this application is for: the end of its recruiting cycle, or the coming one.
   const cycle = cycleOf(a.applied_at);
   const target = cycle ? Number(cycle.slice(0, 4)) + 1 : targetYear();

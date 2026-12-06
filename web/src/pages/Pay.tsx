@@ -71,7 +71,7 @@ function OfferStrip({ offers }: { offers: Partial<Record<Employment, Offer>> | u
   if (!list.length)
     return (
       <div className="offer-strip none">
-        Add an offer made to you (tick "This is an offer made to me") to see, in green, every figure that would leave you more once rent, everyday costs and perks in each city are counted.
+        Add an offer made to you in Settings (or star a figure here) to see, in green, every figure that would leave you more once rent, everyday costs and perks in each city are counted.
       </div>
     );
   return (
@@ -318,16 +318,13 @@ export function PayPage() {
                     )}
                     <th title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</th>
                     <th>Perks</th>
-                    <th>Year</th>
                     <th>Location</th>
                     <th>Source</th>
-                    <th>Confidence</th>
-                    <th>Retrieved</th>
                     <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [120, 130, 60, 60, 60, 64, 64, 80, 36, 80, 90, 60, 60, 20] : [120, 130, 56, 64, 80, 36, 80, 90, 60, 60, 20]} />}
+                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [110, 130, 56, 56, 56, 64, 64, 80, 80, 110, 40] : [110, 130, 56, 64, 80, 80, 110, 40]} />}
                   {rows.map((c) => (
                     <tr key={c.id} style={{ cursor: "default" }} className={(c.vs ?? 0) > 0 ? "row-better" : c.offer ? "row-offer" : ""}>
                       <td>
@@ -338,7 +335,16 @@ export function PayPage() {
                           </div>
                         ) : null}
                       </td>
-                      <td className="muted">{[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}</td>
+                      <td className="muted">
+                        {[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}
+                        {c.fit === "above" && (
+                          <div>
+                            <span className="pay-tag above" title="A level above where a new graduate is hired, so it is not compared with your offer or used as this company's pay. Research again for the entry level.">
+                              above your level
+                            </span>
+                          </div>
+                        )}
+                      </td>
                       {type === "full_time" ? (
                         <>
                           <td className="num">{usd(c.base, c.currency)}</td>
@@ -359,9 +365,10 @@ export function PayPage() {
                       <td style={{ maxWidth: 180 }}>
                         <Perks c={c} />
                       </td>
-                      <td className="num muted">{c.year ?? <span className="faint">—</span>}</td>
-                      <td className="muted">{c.location ?? <span className="faint">—</span>}</td>
-                      <td>
+                      <td className="muted" style={{ maxWidth: 160 }}>
+                        {c.location ?? <span className="faint">—</span>}
+                      </td>
+                      <td style={{ minWidth: 130 }}>
                         {c.source_url ? (
                           <a href={c.source_url} target="_blank" rel="noreferrer noopener" className="row" style={{ gap: 4, textDecoration: "underline", textUnderlineOffset: 3 }}>
                             {c.source_name ?? "Source"} <ExternalLink size={12} />
@@ -369,14 +376,10 @@ export function PayPage() {
                         ) : (
                           (c.source_name ?? <span className="faint">No source given</span>)
                         )}
+                        <div className="faint" style={{ fontSize: 11.5, marginTop: 2 }} title={`Retrieved ${fmtDate(c.retrieved_at)}`}>
+                          {[c.year ? String(c.year) : "No year", `${c.confidence} confidence`, c.origin === "research" ? "AI research" : c.origin === "manual" ? "entered by you" : "imported"].join(" · ")}
+                        </div>
                       </td>
-                      <td>
-                        <span className="tag">
-                          {c.confidence}
-                          {c.origin === "research" ? " · AI research" : c.origin === "manual" ? " · entered by you" : ""}
-                        </span>
-                      </td>
-                      <td className="num muted">{fmtDate(c.retrieved_at)}</td>
                       <td>
                         <span className="row" style={{ gap: 2, justifyContent: "flex-end" }}>
                           <button className={`btn sm icon ghost${c.offer ? " on" : ""}`} aria-label={c.offer ? `${c.company} is not my offer` : `Mark ${c.company} as my offer`} title={c.offer ? "Your offer. Click to unmark." : "Mark as an offer made to me"} onClick={() => markOffer(c)}>
@@ -391,7 +394,7 @@ export function PayPage() {
                   ))}
                   {data && !rows.length && (
                     <tr style={{ cursor: "default" }}>
-                      <td colSpan={14} className="faint">
+                      <td colSpan={11} className="faint">
                         No figures yet.
                       </td>
                     </tr>

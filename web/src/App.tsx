@@ -12,6 +12,7 @@ import { AutoApply } from "./pages/AutoApply";
 import { Settings } from "./pages/Settings";
 import { AuditPage } from "./pages/Audit";
 import { PayPage } from "./pages/Pay";
+import { ComparePage } from "./pages/Compare";
 
 export function App() {
   return (
@@ -93,6 +94,7 @@ function Shell() {
     { to: "/applications", label: "Applications" },
     { to: "/inbox", label: "Inbox", count: s?.pendingInbox ?? 0 },
     { to: "/pay", label: "Pay" },
+    { to: "/compare", label: "Compare" },
     { to: "/audit", label: "Email audit" },
     { to: "/apply", label: "Auto-apply", mac: hosted },
   ];
@@ -116,7 +118,14 @@ function Shell() {
           ))}
         </nav>
         <div className="top-right">
-          <span className="sync-line" title={s?.gmail && syncNote(s).why ? syncNote(s).why : s?.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : undefined}>
+          <span
+            className="sync-line"
+            title={
+              s
+                ? [live ? "Reading Gmail…" : s.gmail ? syncNote(s).text : "Gmail not connected", s.gmail && syncNote(s).why ? syncNote(s).why : s.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : ""].filter(Boolean).join(". ")
+                : undefined
+            }
+          >
             {s ? (
               <>
                 <span className={`pulse ${live ? "live" : s.gmail ? "" : "off"}`} />
@@ -158,6 +167,7 @@ function Shell() {
         {path === "/applications" && <Applications key={bump} />}
         {path === "/inbox" && <InboxPage key={bump} onChange={() => void state.reload()} />}
         {path === "/pay" && <PayPage key={bump} />}
+        {path === "/compare" && <ComparePage key={bump} />}
         {path === "/audit" && <AuditPage key={bump} state={s} onChange={() => void state.reload()} />}
         {path === "/apply" && <AutoApply state={s} />}
         {path === "/settings" && <Settings state={s} reload={() => void state.reload()} />}
