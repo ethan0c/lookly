@@ -102,6 +102,15 @@ export type Compensation = {
   confidence: "high" | "medium" | "low";
   origin: "manual" | "research" | "import";
   note: string | null;
+  /** 1 when this is an offer made to the person: what other figures are compared with. */
+  offer: number;
+  /** Intern housing: provided, a stipend (housing_value, for the whole summer), none, or home (the person lives at home). */
+  housing: "provided" | "stipend" | "home" | "none" | null;
+  housing_value: number | null;
+  /** A one-off signing or relocation bonus. */
+  signing: number | null;
+  /** Other perks, in a few words. */
+  perks: string | null;
 };
 
 export type InboxItem = {
@@ -213,6 +222,11 @@ const SCHEMA = `
     note TEXT
   );
   CREATE INDEX IF NOT EXISTS compensation_company ON compensation(company_key, employment_type);
+  ALTER TABLE compensation ADD COLUMN IF NOT EXISTS offer INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE compensation ADD COLUMN IF NOT EXISTS housing TEXT;
+  ALTER TABLE compensation ADD COLUMN IF NOT EXISTS housing_value DOUBLE PRECISION;
+  ALTER TABLE compensation ADD COLUMN IF NOT EXISTS signing DOUBLE PRECISION;
+  ALTER TABLE compensation ADD COLUMN IF NOT EXISTS perks TEXT;
   ALTER TABLE applications ADD COLUMN IF NOT EXISTS employment_type TEXT;
   ALTER TABLE applications ADD COLUMN IF NOT EXISTS recruiter_name TEXT;
   ALTER TABLE applications ADD COLUMN IF NOT EXISTS recruiter_email TEXT;

@@ -4,6 +4,7 @@
 import { getSetting, one, q, setSetting, tx, OPEN, STAGES, STATUSES, type Application, type Compensation, type Db, type Employment, type Event, type EventKind, type InboxItem, type Stage, type Status } from "./db.js";
 import { companyKey, canonicalCompany, placeKey, roleKey, type Extraction, type Kind, type Known } from "./classify.js";
 import { projectPay, targetYear, type Projection } from "./pay.js";
+import { bestOffers, headline, kept, type Keep, type Offer, type Perks } from "./living.js";
 
 const STATUS_OF: Partial<Record<EventKind, Status>> = {
   action: "action",
@@ -63,7 +64,23 @@ export function standing(events: Pick<Event, "kind" | "at">[]): { status: Status
 }
 
 /** Pay on file for an application. With `projected`, `amount` is the projection and `projected.from` the figure it came from. */
-export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string; origin?: string | null; projected?: Projection | null };
+export type Pay = {
+  amount: number;
+  unit: "hour" | "year";
+  currency: string;
+  year: number | null;
+  source_url: string | null;
+  source_name: string | null;
+  confidence: string;
+  origin?: string | null;
+  projected?: Projection | null;
+  /** What it leaves after living where the job is, with perks counted. */
+  keep?: Keep | null;
+  /** That, less what the person's best offer of the same kind leaves: above 0 is better. Null with no offer on file, or for the offer itself. */
+  vs?: number | null;
+  /** Whether this figure is an offer made to the person. */
+  offer?: boolean;
+};
 export type Listed = Application & {
   last_event: string | null;
   events: number;
@@ -101,30 +118,44 @@ export function cycleOf(day: string | null): string | null {
 }
 
 const CONF = { high: 3, medium: 2, low: 1 } as Record<string, number>;
-function payFor(a: Application, kind: Employment | null, comp: Compensation[]): Pay | null {
+function payFor(a: Application, kind: Employment | null, comp: Compensation[], offers: Partial<Record<Employment, Offer>>): Pay | null {
   const key = companyKey(canonicalCompany(a.company));
   const want = kind ?? "full_time";
-  // What the person entered comes first (their own offer beats any listing), then the newest, then the best sourced.
-  const mine = (c: Compensation) => (c.origin === "manual" ? 1 : 0);
+  // An offer made to the person comes first, then anything else they entered, then the newest, then the best sourced.
+  const mine = (c: Compensation) => (c.offer ? 2 : c.origin === "manual" ? 1 : 0);
   const rows = comp.filter((c) => c.company_key === key && c.employment_type === want).sort((x, y) => mine(y) - mine(x) || (y.year ?? 0) - (x.year ?? 0) || (CONF[y.confidence] ?? 0) - (CONF[x.confidence] ?? 0));
   // The summer this application is for: the end of its recruiting cycle, or the coming one.
   const cycle = cycleOf(a.applied_at);
   const target = cycle ? Number(cycle.slice(0, 4)) + 1 : targetYear();
+  const best = offers[want];
+  const compare = (pay: Pay, location: string | null, perks: Partial<Perks>, id: number | null): Pay => {
+    const keep = kept({ amount: pay.amount, unit: pay.unit }, location, perks);
+    return { ...pay, keep, vs: best && best.id !== id ? Math.round((keep.amount - best.keep.amount) * 100) / 100 : null };
+  };
   const c = rows[0];
   if (c) {
     const yearly = c.total ?? c.base;
     const amount = want === "full_time" ? yearly : (c.hourly ?? yearly);
     if (amount) {
-      const pay: Pay = { amount, unit: want !== "full_time" && c.hourly ? "hour" : "year", currency: c.currency, year: c.year, source_url: c.source_url, source_name: c.source_name, confidence: c.confidence, origin: c.origin };
-      return { ...pay, ...(projectPay({ ...pay, origin: c.origin }, target) ?? {}) };
+      const pay: Pay = { amount, unit: want !== "full_time" && c.hourly ? "hour" : "year", currency: c.currency, year: c.year, source_url: c.source_url, source_name: c.source_name, confidence: c.confidence, origin: c.origin, offer: !!c.offer };
+      return compare({ ...pay, ...(projectPay({ ...pay, origin: c.origin }, target) ?? {}) }, c.location, c, c.id);
     }
   }
   // The imported tracker carries a historical hourly figure for internships.
   if (a.pay_hourly && want === "internship") {
     const pay: Pay = { amount: a.pay_hourly, unit: "hour", currency: "USD", year: null, source_url: null, source_name: "your imported tracker", confidence: "low" };
-    return { ...pay, ...(projectPay(pay, target) ?? {}) };
+    return compare({ ...pay, ...(projectPay(pay, target) ?? {}) }, a.location, {}, null);
   }
   return null;
+}
+
+/** Every figure on file with what it leaves after living costs, for finding the person's best offers. */
+function withKeep(comp: Compensation[]) {
+  return comp.map((c) => {
+    const h = headline(c);
+    const p = h ? projectPay({ ...h, year: c.year, confidence: c.confidence, origin: c.origin }) : null;
+    return { ...c, keep: h ? kept({ amount: p?.amount ?? h.amount, unit: h.unit }, c.location, c) : null };
+  });
 }
 
 export async function listApplications(): Promise<Listed[]> {
@@ -145,9 +176,10 @@ export async function listApplications(): Promise<Listed[]> {
      FROM applications a ORDER BY lower(a.company), COALESCE(a.applied_at, a.created_at) DESC`,
   );
   const comp = await q<Compensation>("SELECT * FROM compensation");
+  const offers = bestOffers(withKeep(comp));
   return rows.map((a) => {
     const kind = a.employment_type ?? typeFromRole(a.role);
-    return { ...a, kind, cycle: cycleOf(a.applied_at), pay: payFor(a, kind, comp) };
+    return { ...a, kind, cycle: cycleOf(a.applied_at), pay: payFor(a, kind, comp, offers) };
   });
 }
 

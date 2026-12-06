@@ -20,6 +20,7 @@ import * as jev from "./jev.js";
 import { audit, cancelSync, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
 import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication, ignoreEmployer } from "./tracker.js";
 import { projectPay, targetYear } from "./pay.js";
+import { bestOffers, headline, kept } from "./living.js";
 
 const PORT = SERVER.port;
 const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "127.0.0.1:5173", "localhost:5173"]);
@@ -200,14 +201,20 @@ const Pay = z.object({
   source_name: z.string().max(120).nullable().default(null),
   confidence: z.enum(["high", "medium", "low"]).default("medium"),
   note: z.string().max(500).nullable().default(null),
+  offer: z.boolean().default(false),
+  housing: z.enum(["provided", "stipend", "home", "none"]).nullable().default(null),
+  housing_value: z.number().positive().max(100_000).nullable().default(null),
+  signing: z.number().positive().max(1_000_000).nullable().default(null),
+  perks: z.string().max(200).nullable().default(null),
 });
 async function savePay(p: z.infer<typeof Pay>, origin: Compensation["origin"]): Promise<Compensation> {
   if (p.hourly === null && p.base === null && p.total === null) throw new HttpError(400, "Give an hourly figure, a base salary or a total.");
+  if (p.housing === "stipend" && !p.housing_value) throw new HttpError(400, "Give the housing stipend for the whole summer, or choose another kind of housing.");
   const company = canonicalCompany(p.company);
   return (await one<Compensation>(
-    `INSERT INTO compensation (company, company_key, role, level, employment_type, hourly, base, stock, bonus, total, currency, location, year, source_url, source_name, retrieved_at, confidence, origin, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    [company, companyKey(company), p.role, p.level, p.employment_type, p.hourly, p.base, p.stock, p.bonus, p.total, p.currency, p.location, p.year, p.source_url, p.source_name, new Date().toISOString(), p.confidence, origin, p.note],
+    `INSERT INTO compensation (company, company_key, role, level, employment_type, hourly, base, stock, bonus, total, currency, location, year, source_url, source_name, retrieved_at, confidence, origin, note, offer, housing, housing_value, signing, perks)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    [company, companyKey(company), p.role, p.level, p.employment_type, p.hourly, p.base, p.stock, p.bonus, p.total, p.currency, p.location, p.year, p.source_url, p.source_name, new Date().toISOString(), p.confidence, origin, p.note, p.offer ? 1 : 0, p.housing, p.housing === "stipend" ? p.housing_value : null, p.signing, p.perks],
   ))!;
 }
 route("GET", "/api/compensation", async () => {
@@ -222,14 +229,27 @@ route("GET", "/api/compensation", async () => {
     row.n++;
     seen.set(k, row);
   }
-  // Each figure with its projection, when it is old, undated or thinly sourced.
+  // Each figure with its projection (when it is old, undated or thinly sourced), what it leaves after
+  // living where the job is, and how that compares with the best offer the person holds of the same kind.
   const rows = (await q<Compensation>("SELECT * FROM compensation ORDER BY lower(company), year DESC NULLS LAST")).map((c) => {
-    const hourly = c.employment_type !== "full_time";
-    const amount = hourly ? c.hourly : (c.total ?? c.base);
-    const p = amount ? projectPay({ amount, unit: hourly ? "hour" : "year", year: c.year, confidence: c.confidence, origin: c.origin }) : null;
-    return { ...c, projected: p ? { amount: p.amount, ...p.projected } : null };
+    const h = headline(c);
+    const p = h ? projectPay({ ...h, year: c.year, confidence: c.confidence, origin: c.origin }) : null;
+    const keep = h ? kept({ amount: p?.amount ?? h.amount, unit: h.unit }, c.location, c) : null;
+    return { ...c, projected: p ? { amount: p.amount, ...p.projected } : null, keep };
   });
-  return { rows, applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled(), target: targetYear() };
+  const offers = bestOffers(rows);
+  const compared = rows.map((c) => {
+    const o = offers[c.employment_type];
+    return { ...c, vs: o && c.keep && o.id !== c.id ? Math.round((c.keep.amount - o.keep.amount) * 100) / 100 : null };
+  });
+  return { rows: compared, offers, applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled(), target: targetYear() };
+});
+// Marks a figure as an offer made to the person, or not.
+route("PATCH", "/api/compensation/:id", async ({ params, body }) => {
+  const { offer } = z.object({ offer: z.boolean() }).parse(body);
+  const row = await one<Compensation>("UPDATE compensation SET offer = ? WHERE id = ? RETURNING *", [offer ? 1 : 0, idOf(params)]);
+  if (!row) throw new HttpError(404, "No such figure.");
+  return row;
 });
 route("POST", "/api/compensation", async ({ body }) => savePay(Pay.parse(body), "manual"));
 route("DELETE", "/api/compensation/:id", async ({ params }) => {
