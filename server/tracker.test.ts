@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getSetting, useMemoryDb } from "./db.js";
+import { getSetting, setSetting, useMemoryDb } from "./db.js";
 import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats } from "./tracker.js";
 import { claimLock, releaseLock, seal, unseal } from "./db.js";
 import { importRows, mapStatus, readCsv } from "./importer.js";
@@ -92,6 +92,23 @@ test("Gmail sync reads only mail from June 15, 2026 in New York onward", async (
   assert.ok(query.startsWith(`after:${floor / 1000} `));
   assert.deepEqual([result.scanned, result.added], [1, 1]);
   assert.equal((await known()).length, 1);
+});
+
+test("an old sync checkpoint does not skip the June 15 backfill", async () => {
+  await useMemoryDb();
+  await setSetting("lastGoodSync", "2026-12-01T12:00:00.000Z");
+  const queries: string[] = [];
+  const mail: MailClient = {
+    email: "owner@example.com",
+    async search(query) { queries.push(query); return { ids: [], more: false }; },
+    async brief() { throw new Error("No messages expected"); },
+  };
+  await sync("manual", mail);
+  assert.ok(queries[0]?.startsWith(`after:${SYNC.earliestMailAt / 1000} `));
+  assert.equal(await getSetting("syncWindowStart", ""), String(SYNC.earliestMailAt));
+  await sync("manual", mail);
+  assert.ok(queries[1]?.startsWith("after:"));
+  assert.notEqual(queries[1], queries[0]);
 });
 
 test("weekly counts start on Monday, and a lock is held by one run at a time", async () => {

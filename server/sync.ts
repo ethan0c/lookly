@@ -37,7 +37,9 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const mail = given ?? (await client());
     if (!mail) throw new Error("Gmail is not connected. Connect it in Settings.");
     const last = await getSetting<string | null>("lastGoodSync", null);
-    const requestedSince = last ? Date.parse(last) - SYNC.overlapDays * 86_400_000 : SYNC.earliestMailAt;
+    // A saved checkpoint from the old rolling window must not skip the requested June 15 backfill.
+    const windowReady = await getSetting("syncWindowStart", "");
+    const requestedSince = last && windowReady === String(SYNC.earliestMailAt) ? Date.parse(last) - SYNC.overlapDays * 86_400_000 : SYNC.earliestMailAt;
     const since = new Date(Math.max(SYNC.earliestMailAt, requestedSince));
     const seen = await seenMail();
     const found = await mail.search(syncQuery(since), SYNC.maxMessages, seen);
@@ -57,7 +59,10 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
         out.scanned++;
       }
     }
-    if (!out.more) await setSetting("lastGoodSync", new Date(started).toISOString());
+    if (!out.more) {
+      await setSetting("lastGoodSync", new Date(started).toISOString());
+      await setSetting("syncWindowStart", String(SYNC.earliestMailAt));
+    }
     await q("UPDATE sync_runs SET finished_at = ?, scanned = ?, added = ?, updated = ?, pending = ?, more = ? WHERE id = ?", [new Date().toISOString(), out.scanned, out.added, out.updated, out.pending, out.more ? 1 : 0, run?.id ?? 0]);
     return out;
   } catch (err) {
