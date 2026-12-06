@@ -18,6 +18,7 @@ const PIN_FIELDS: { key: string; label: string; hint: string }[] = [
 export function Settings({ state, reload }: { state: AppState | null; reload: () => void }) {
   const toast = useToast();
   const [pinned, setPinned] = useState<Record<string, string>>({});
+  const [ignoring, setIgnoring] = useState("");
   const [syncTime, setSyncTime] = useState("08:15");
   const [jevPath, setJevPath] = useState("");
   const [over, setOver] = useState(false);
@@ -28,6 +29,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
   useEffect(() => {
     if (!state) return;
     setPinned(state.settings.pinned);
+    setIgnoring(state.settings.ignoreEmployers.join("\n"));
     setSyncTime(state.settings.syncTime);
     if (state.jev) setJevPath(state.jev.path);
     setFrom(state.settings.scanFrom && state.settings.scanFrom !== "all" ? state.settings.scanFrom : "");
@@ -387,6 +389,21 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                 </span>
                 <button className="btn primary" onClick={() => save({ pinned }, "Pinned answers saved")}>
                   Save answers
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="set-row">
+            <div>
+              <div className="set-title">Ignored employers and senders</div>
+              <div className="set-desc">Mail from or about these is never tracked. One per line: a company name, or part of a sender's address. Adding one also removes the applications email had made for it; ones you added or imported yourself stay.</div>
+            </div>
+            <div className="stack">
+              <textarea className="textarea" rows={Math.max(3, ignoring.split("\n").length + 1)} placeholder="Mercor" value={ignoring} onChange={(e) => setIgnoring(e.target.value)} />
+              <div className="row" style={{ justifyContent: "flex-end" }}>
+                <button className="btn primary" disabled={ignoring.trim() === state.settings.ignoreEmployers.join("\n")} onClick={() => save({ ignoreEmployers: ignoring.split("\n").map((x) => x.trim()).filter((x) => x.length >= 2) }, "Ignore list saved")}>
+                  Save list
                 </button>
               </div>
             </div>

@@ -17,7 +17,7 @@ import * as gmail from "./gmail.js";
 import { clearCookie, isCron, sessionCookie, sessionOf } from "./auth.js";
 import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
-import { audit, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
+import { audit, cancelSync, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
 import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication, ignoreEmployer } from "./tracker.js";
 
 const PORT = SERVER.port;
@@ -278,6 +278,11 @@ route("POST", "/api/sync", async () => {
 });
 
 // Goes over the whole range again for missed assessments, interviews and rejections.
+route("POST", "/api/sync/cancel", async () => {
+  await cancelSync();
+  return { ok: true, running: await isSyncing() };
+});
+
 route("POST", "/api/verify", async () => {
   if (!(await gmail.connection())) throw new HttpError(400, "Connect Gmail first.");
   try {

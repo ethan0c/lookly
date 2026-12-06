@@ -13,7 +13,7 @@ import { q } from "./db.js";
 import { readXlsx } from "./importer.js";
 import { toXlsx, workbook } from "./export.js";
 import { audit, PASSES, resortInbox } from "./sync.js";
-import { deleteData, listApplications, mergeApplications, mergeDuplicates, sweepExpired } from "./tracker.js";
+import { deleteData, ignoreEmployer, listApplications, mergeApplications, mergeDuplicates, sweepExpired } from "./tracker.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "applied", at: "2026-10-01" }, { kind: "assessment", at: "2026-10-05" }, { kind: "rejection", at: "2026-10-20" }]), { status: "rejected", stage: "assessment" });
@@ -365,4 +365,21 @@ test("news from an employer with nothing on file becomes an application even whe
   await place(letter("c", "2026-09-10"), out, { x: read({ company: "Tesla", job_title: "Software Engineering Intern", classification: "interview_invitation" }) });
   apps = await listApplications();
   assert.deepEqual(apps.map((a) => `${a.company}|${a.role}|${a.status}`), ["Tesla|Software Engineering Intern|interview"]);
+});
+
+test("an ignored employer is taken off the record and its later mail is set aside", async () => {
+  await useMemoryDb();
+  const out = tally();
+  const gig = { ...letter("a", "2026-09-01"), from: "team@mercor.com", fromName: "Mercor" };
+  await place(gig, out, { x: read({ company: "Mercor", job_title: "Generalist", classification: "application_confirmation" }) });
+  await place(letter("b", "2026-09-02"), out, { x: read({ company: "Stripe", job_title: "Software Engineer Intern", classification: "application_confirmation" }) });
+  const mine = await createApplication({ company: "Mercor", role: "Added by hand", source: "manual" });
+  assert.deepEqual(await ignoreEmployer("Mercor"), { applications: 1, mail: 1 });
+  assert.deepEqual((await listApplications()).map((a) => a.id === mine ? "mine" : a.company).sort(), ["Stripe", "mine"]);
+  await setSetting("ignoreEmployers", ["mercor"]);
+  // Named only in the text, from an applicant-tracking sender: still set aside.
+  await place(letter("c", "2026-09-05"), out, { x: read({ company: "Mercor", job_title: "Another Project", classification: "rejection" }) });
+  await place({ ...gig, id: "d" }, out, {});
+  assert.equal((await listApplications()).length, 2);
+  assert.deepEqual((await q<{ reason: string }>("SELECT reason FROM inbox WHERE gmail_id IN ('c', 'd')")).map((r) => r.reason), ["you chose to ignore mercor", "you chose to ignore mercor"]);
 });

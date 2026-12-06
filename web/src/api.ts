@@ -47,7 +47,7 @@ export type Event = { id: number; application_id: number; kind: string; at: stri
 export type Known = { id: number; company: string; role: string; job_id: string | null };
 export type InboxItem = { gmail_id: string; sender: string; sender_name: string; subject: string; snippet: string; received_at: string; kind: Kind | null; company: string | null; role: string | null; application_id: number | null; reason: string; candidates: Known[]; ai?: number; confidence?: number | null; evidence?: string | null };
 export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null; mode?: string; ai?: number; found?: number; ignored?: number; failures?: number; passes?: { key: string; label: string; hits: number; complete: boolean }[] };
-export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean };
+export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean; cancelled?: boolean };
 export type News = { id: number; kind: string; at: string; company: string; role: string; application_id: number };
 export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null };
 export type CompData = { rows: Compensation[]; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean };
@@ -233,8 +233,9 @@ async function runAll(path: string, onStep?: (total: SyncResult) => void): Promi
     const r = await api<SyncResult>(path, { method: "POST" });
     for (const k of ["scanned", "added", "updated", "pending", "ignored", "failures"] as const) total[k] += r[k] ?? 0;
     total.more = r.more;
+    total.cancelled = r.cancelled;
     onStep?.(total);
-    if (!r.more) break;
+    if (!r.more || r.cancelled) break;
   }
   return total;
 }

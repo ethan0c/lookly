@@ -56,7 +56,20 @@ export async function scanRange(): Promise<{ from: number; to: number | null }> 
   return { from, to };
 }
 
-export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean };
+export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean; cancelled?: boolean };
+
+const CANCELLED = "Cancelled by you. Everything read before that is saved, and the next sync carries on.";
+
+/** Asks the run that is working now to stop. It finishes the few emails it is on and reads no more. */
+export async function cancelSync(): Promise<void> {
+  await setSetting("syncCancel", new Date().toISOString());
+}
+
+/** True when the person asked for a stop after this run began. */
+async function cancelledSince(started: number): Promise<boolean> {
+  const at = Date.parse(await getSetting<string>("syncCancel", ""));
+  return Number.isFinite(at) && at >= started;
+}
 type PassReport = { key: string; label: string; hits: number; complete: boolean };
 
 export async function isSyncing(): Promise<boolean> {
@@ -98,7 +111,14 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const seen = await seenMail();
     // The AI reader's failures are read again by a verification run.
     // So is mail the rules set aside as "not about an application" before the AI reader was on: the rules miss employers they do not know.
-    const retry = mode === "verify" && useAi ? (await q<{ gmail_id: string }>("SELECT gmail_id FROM inbox WHERE (ai = -1 AND state <> 'placed') OR (ai = 0 AND state = 'ignored' AND reason = 'not about an application')")).map((r) => r.gmail_id) : [];
+    // Only mail inside the range is fetched again: older rows left from another range would be fetched and dropped on every run.
+    const inRange = `received_at >= ?${range.to ? " AND received_at < ?" : ""}`;
+    const bounds = [new Date(range.from).toISOString(), ...(range.to ? [new Date(range.to).toISOString()] : [])];
+    const again = mode === "verify" && useAi ? await q<{ gmail_id: string; state: string }>(`SELECT gmail_id, state FROM inbox WHERE ${inRange} AND (ai = -1 OR (ai = 0 AND state = 'ignored' AND reason = 'not about an application'))`, bounds) : [];
+    const retry = again.map((r) => r.gmail_id);
+    // A failure the rules filed is taken off its application first, so the reader's own reading decides where it goes.
+    const refile = new Set(again.filter((r) => r.state === "placed").map((r) => r.gmail_id));
+    const touched = new Set<number>();
     const pool = new Set<string>(retry);
     const skip = new Set(seen);
     for (const pass of PASSES.filter((p) => mode === "sync" || VERIFY.includes(p.key))) {
@@ -120,22 +140,30 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
         out.more = true;
         break;
       }
+      if (await cancelledSince(started)) {
+        out.cancelled = true;
+        break;
+      }
       const batch = (await Promise.all(ids.slice(i, i + step).map((id) => mail.brief(id)))).filter((m) => m.receivedAt >= range.from && (!range.to || m.receivedAt < range.to));
       const mine = (m: Mail) => m.from.toLowerCase() === self;
       const read = await Promise.all(batch.map((m) => (useAi && !noise(m) && !mine(m) ? readWithAi(mail, m) : Promise.resolve<Read>({ m }))));
       for (const r of read.sort((a, b) => a.m.receivedAt - b.m.receivedAt)) {
+        if (refile.has(r.m.id)) for (const e of await q<{ application_id: number }>("DELETE FROM events WHERE gmail_id = ? RETURNING application_id", [r.m.id])) touched.add(e.application_id);
         await place(r.m, out, { ...r, mine: mine(r.m) });
         out.scanned++;
       }
     }
+    // An application that lost a wrongly filed email is stood again; one email made that is left with nothing is removed.
+    for (const id of touched) await restand(id);
+    if (touched.size) await repairRecords(self);
     await mergeDuplicates();
     await sweepExpired();
-    if (!out.more && mode === "sync") {
+    if (!out.more && !out.cancelled && mode === "sync") {
       await setSetting("lastGoodSync", new Date(started).toISOString());
       await setSetting("syncWindowStart", window);
     }
-    if (!out.more && mode === "verify") await setSetting("verifiedAt", new Date(started).toISOString());
-    await finish(run?.id, out, found, passes, null);
+    if (!out.more && !out.cancelled && mode === "verify") await setSetting("verifiedAt", new Date(started).toISOString());
+    await finish(run?.id, out, found, passes, out.cancelled ? CANCELLED : null);
     return out;
   } catch (err) {
     await finish(run?.id, out, found, passes, err instanceof Error ? err.message : String(err));
@@ -277,7 +305,7 @@ export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; fa
     const terms = (await d.query<{ value: string }>("SELECT value FROM settings WHERE key = 'ignoreEmployers'"))[0]?.value;
     const about = first.action === "update" ? first.app.company : first.action === "ignore" ? null : first.company;
     const skip = terms ? ignoredFor(m, x?.company ?? about, JSON.parse(terms) as string[]) : null;
-    const dec: ReturnType<typeof decide> = skip && first.action !== "ignore" ? { action: "ignore", reason: `you chose to ignore ${skip}` } : first;
+    const dec: ReturnType<typeof decide> = skip ? { action: "ignore", reason: `you chose to ignore ${skip}` } : first;
     const received = new Date(m.receivedAt).toISOString();
     const base = { gmail_id: m.id, sender: m.from, sender_name: m.fromName, subject: m.subject, snippet: m.snippet, received_at: received, thread_id: m.threadId ?? null, ai: x ? 1 : read.failed ? -1 : 0, confidence: x?.confidence ?? null, evidence: x?.evidence ?? null };
     const extra = x ? extraOf(x) : {};
@@ -375,7 +403,7 @@ export async function audit() {
   if (lastSync?.error) gaps.push(`The last run stopped with an error: ${lastSync.error}`);
   if (lastSync?.more) gaps.push("The last run ran out of time with mail still unread. Sync again to continue.");
   if (lastSync?.passes.some((p) => !p.complete)) gaps.push("A search returned more mail than one run takes. Sync again to continue.");
-  if (failures) gaps.push(`The AI reader failed on ${failures} email${failures === 1 ? "" : "s"}; the rules filed them instead. A verification run reads them again.`);
+  if (failures) gaps.push(`The AI reader failed on ${failures} email${failures === 1 ? "" : "s"}; the rules filed them instead. A verification pass reads them again and moves any the rules filed wrongly.`);
   const apps = await one<{ n: number; mail: number }>("SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE source = 'email')::int AS mail FROM applications");
   return {
     range: { from: range.from ? new Date(range.from).toISOString() : null, to: range.to ? new Date(range.to).toISOString() : null },
