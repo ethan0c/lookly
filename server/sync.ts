@@ -155,6 +155,43 @@ async function readWithAi(mail: MailClient, m: Mail): Promise<Read> {
   }
 }
 
+/**
+ * Goes through the emails waiting in the inbox and files the ones that can now be filed. With the AI
+ * reader on, each waiting email it has not read yet is fetched and read in full; without it, the rules
+ * look again (an application added since may now match). Whatever is still unclear stays for the person.
+ */
+export async function resortInbox(given?: MailClient): Promise<SyncResult> {
+  const lock = await claimLock("sync");
+  if (!lock) throw new Error("A sync is running. Try again when it has finished.");
+  const started = Date.now();
+  const out: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, failures: 0, more: false };
+  try {
+    const useAi = aiEnabled() && !given;
+    const mail = useAi ? await client() : (given ?? null);
+    if (useAi && !mail) throw new Error("Gmail is not connected. Connect it in Settings.");
+    await prunePendingInbox();
+    // An email the AI reader already read and left for the person is not read again: its answer would be the same.
+    const waiting = await q<InboxItem>(`SELECT * FROM inbox WHERE state = 'pending'${useAi ? " AND ai <> 1" : ""} ORDER BY received_at`);
+    const step = useAi ? AI.concurrency : 50;
+    for (let i = 0; i < waiting.length; i += step) {
+      if (Date.now() - started > SYNC.budgetMs) {
+        // Stop asking for more once a whole call makes no headway (every read failed).
+        out.more = out.failures < out.scanned;
+        break;
+      }
+      const batch = waiting.slice(i, i + step).map((w): Mail => ({ id: w.gmail_id, from: w.sender, fromName: w.sender_name, subject: w.subject, snippet: w.snippet, receivedAt: Date.parse(w.received_at), threadId: w.thread_id ?? null }));
+      const read = await Promise.all(batch.map((m) => (useAi && mail ? readWithAi(mail, m) : Promise.resolve<Read>({ m }))));
+      for (const r of read) {
+        await place(r.m, out, r);
+        out.scanned++;
+      }
+    }
+    return out;
+  } finally {
+    await releaseLock("sync", lock);
+  }
+}
+
 /** Whether a scheduled run is due: every day, or once a week unless a long first read is still unfinished. */
 export async function due(): Promise<boolean> {
   if (!(await getSetting("autoSync", true))) return false;

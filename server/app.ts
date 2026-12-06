@@ -17,7 +17,7 @@ import * as gmail from "./gmail.js";
 import { clearCookie, isCron, sessionCookie, sessionOf } from "./auth.js";
 import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
-import { audit, due, isSyncing, lastRuns, restoreMail, scanRange, sync } from "./sync.js";
+import { audit, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
 import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication } from "./tracker.js";
 
 const PORT = SERVER.port;
@@ -245,6 +245,14 @@ route("POST", "/api/compensation/research", async ({ body }) => {
 /* ── inbox and sync ───────────────────────────────────────── */
 
 route("GET", "/api/inbox", () => pendingInbox());
+// Files whatever in the queue can be filed without the person. Registered before /api/inbox/:gid so "sort" is not taken for an email id.
+route("POST", "/api/inbox/sort", async () => {
+  try {
+    return await resortInbox();
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message);
+  }
+});
 const Kind = z.enum(KINDS);
 route("POST", "/api/inbox/:gid", async ({ params, body }) => {
   const answer = z

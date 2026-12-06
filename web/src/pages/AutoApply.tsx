@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAler
 import { api, useData, waitTask, type AppState, type QueueJob, type Review, type ReviewField, type Task } from "../api";
 import { fmtDate, Monogram, navigate, useToast } from "../ui";
 import { domainOf, Scene } from "../art";
+import { sound } from "../sound";
 
 type Filter = "prepared" | "queued" | "all";
 const QUEUED = new Set(["queued", "needs_review"]);
@@ -361,7 +362,11 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
       () => api<Task>(`/api/jev/send/${job.id}`, { method: "POST", body: { confirmed: [...confirmed, ...changed] } }),
       (t) => {
         const res = t.result as { applied?: boolean; status?: string } | null;
-        if (res?.applied) toast(`Sent to ${review.company}. It is on your record.`);
+        if (res?.applied) {
+          sound.success();
+          sound.whoosh();
+          toast(`Sent to ${review.company}. It is on your record.`);
+        }
         else toast(`Not sent. jev says: ${res?.status ?? "see the output"}`, true);
         onChanged();
         void r.reload();

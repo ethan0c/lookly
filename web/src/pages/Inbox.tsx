@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Check, CheckCheck, ExternalLink, EyeOff } from "lucide-react";
-import { api, useData, type Application, type InboxItem, type Kind } from "../api";
+import { Check, CheckCheck, ExternalLink, EyeOff, Sparkles } from "lucide-react";
+import { api, sortInbox, useData, type Application, type InboxItem, type Kind } from "../api";
 import { ago, EVENT, Monogram, useToast } from "../ui";
 import { domainOf } from "../art";
+import { sound } from "../sound";
 
 const KINDS: Kind[] = ["confirmation", "action", "recruiter", "assessment", "assessment_reminder", "assessment_done", "interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal"];
 
@@ -14,12 +15,33 @@ export function InboxPage({ onChange }: { onChange: () => void }) {
     void reload();
     onChange();
   };
+  const toast = useToast();
+  const [sorting, setSorting] = useState(false);
+  const sort = async () => {
+    setSorting(true);
+    try {
+      const r = await sortInbox((t) => t.more && toast(`${t.scanned} emails read so far…`));
+      const filed = r.added + r.updated;
+      toast(r.scanned ? `${filed} filed · ${r.ignored} not about a job · ${r.pending} still need you${r.failures ? ` · ${r.failures} could not be read` : ""}` : "Nothing new to sort: what is left here needs your decision.", r.failures > 0);
+      done();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setSorting(false);
+    }
+  };
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <div className="page-title">Inbox</div>
           <div className="page-sub">Emails the sync could not file on its own, and readings it was not sure of. Lookly never guesses: you decide, once.</div>
+        </div>
+        <div className="page-actions">
+          <button className="btn primary" disabled={sorting || !data?.length} onClick={sort} title="Reads each waiting email again and files the ones it is sure of. Anything unclear stays here.">
+            <Sparkles className={sorting ? "spin" : ""} />
+            {sorting ? "Sorting" : "Sort automatically"}
+          </button>
         </div>
       </div>
       <div className="card">
@@ -48,6 +70,7 @@ function MailRow({ m, all, onDone }: { m: InboxItem; all: Application[]; onDone:
     setBusy(true);
     try {
       await api(`/api/inbox/${encodeURIComponent(m.gmail_id)}`, { method: "POST", body });
+      sound.done();
       toast("Filed");
       onDone();
     } catch (e) {

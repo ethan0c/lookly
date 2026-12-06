@@ -12,7 +12,7 @@ import { canonicalCompany, roleKey, roleLikeness, type Extraction } from "./clas
 import { q } from "./db.js";
 import { readXlsx } from "./importer.js";
 import { toXlsx, workbook } from "./export.js";
-import { audit, PASSES } from "./sync.js";
+import { audit, PASSES, resortInbox } from "./sync.js";
 import { deleteData, listApplications, mergeApplications } from "./tracker.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
@@ -289,4 +289,17 @@ test("the search runs one pass per kind of news, over the chosen range", async (
   const v = await sync("manual", mail, "verify");
   assert.equal(queries.length, 9);
   assert.equal(v.scanned, 0);
+});
+
+test("sorting the inbox files what can now be filed and leaves the rest", async () => {
+  await useMemoryDb();
+  const base = { sender: "no-reply@ramp.com", sender_name: "Ramp", received_at: "2026-11-20T12:00:00.000Z", kind: null, company: "Ramp", role: null, application_id: null, state: "pending" as const, reason: "no application to Ramp is on file yet" };
+  await saveInbox({ ...base, gmail_id: "rej", subject: "Your application to Ramp", snippet: "Unfortunately, we have decided not to move forward." });
+  await saveInbox({ ...base, gmail_id: "odd", sender: "hello@unknownco.com", sender_name: "Unknown Co", company: null, subject: "Interview availability", snippet: "Please share your availability for an interview." });
+  // The application the rejection belongs to was added after the email was queued.
+  await createApplication({ company: "Ramp", role: "Software Engineer Intern" });
+  const r = await resortInbox();
+  assert.deepEqual([r.scanned, r.updated, r.pending], [2, 1, 1]);
+  assert.deepEqual((await pendingInbox()).map((m) => m.gmail_id), ["odd"]);
+  assert.equal((await getApplication((await known())[0]!.id))?.status, "rejected");
 });

@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
-import { ArrowRight, Check, LogOut, Moon, RefreshCw, Settings as Cog, Sun } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ArrowRight, Check, LogOut, Moon, Music, RefreshCw, Settings as Cog, Sun, Volume2, VolumeX } from "lucide-react";
 import { api, syncAll, useData, type AppState } from "./api";
 import { ago, EVENT, navigate, ToastHost, useLocation, useToast } from "./ui";
 import { Logo } from "./art";
+import { installSounds, setSound, sound, useSound } from "./sound";
 import { Overview } from "./pages/Overview";
 import { Applications } from "./pages/Applications";
 import { InboxPage } from "./pages/Inbox";
@@ -37,12 +39,28 @@ function Shell() {
     document.documentElement.dataset.palette = palette;
     localStorage.setItem("lookly-palette", palette);
   }, [palette]);
+  useEffect(() => installSounds(), []);
+
+  // One underline that slides to the current page.
+  const navRef = useRef<HTMLElement>(null);
+  const [ink, setInk] = useState<{ x: number; w: number } | null>(null);
+  const inboxCount = state.data?.pendingInbox ?? 0;
+  useLayoutEffect(() => {
+    const place = () => {
+      const el = navRef.current?.querySelector<HTMLElement>(".nav-item.on");
+      setInk(el ? { x: el.offsetLeft + 14, w: el.offsetWidth - 28 } : null);
+    };
+    place();
+    addEventListener("resize", place);
+    return () => removeEventListener("resize", place);
+  }, [path, inboxCount, state.data === null]);
 
   const runSync = async () => {
     setSyncing(true);
     try {
       const r = await syncAll((t) => t.more && toast(`${t.scanned} emails read so far…`));
       toast(`${r.scanned} emails read · ${r.added} new · ${r.updated} updated · ${r.pending} to check${r.failures ? ` · ${r.failures} the AI reader could not read` : ""}`, r.failures > 0);
+      if (!r.failures) sound.success();
       setBump((b) => b + 1);
     } catch (e) {
       toast((e as Error).message, true);
@@ -73,7 +91,8 @@ function Shell() {
           <Logo size={30} />
           <span className="brand-name">lookly</span>
         </button>
-        <nav className="top-nav" aria-label="Pages">
+        <nav className="top-nav" aria-label="Pages" ref={navRef}>
+          {ink && <span className="nav-ink" style={{ transform: `translateX(${ink.x}px)`, width: ink.w }} aria-hidden />}
           {nav.map((n) => (
             <button key={n.to} className={`nav-item ${path === n.to ? "on" : ""}`} aria-current={path === n.to ? "page" : undefined} onClick={() => navigate(n.to)}>
               {n.label}
@@ -87,8 +106,9 @@ function Shell() {
             <span className={`pulse ${live ? "live" : s?.gmail ? "" : "off"}`} />
             <span>{live ? "Reading Gmail…" : s?.gmail ? `Synced ${ago(s.settings.lastGoodSync)}` : "Gmail not connected"}</span>
           </span>
-          <PalettePicker value={palette} onChange={setPalette} />
-          <button className="btn icon ghost" aria-label="Switch theme" title="Switch theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+          <SoundMenu />
+          <PalettePicker value={palette} onChange={(p) => smoothly(() => setPalette(p))} />
+          <button className="btn icon ghost" aria-label="Switch theme" title="Switch theme" onClick={() => smoothly(() => setTheme(theme === "dark" ? "light" : "dark"))}>
             {theme === "dark" ? <Sun /> : <Moon />}
           </button>
           <button className={`btn icon ${path === "/settings" ? "" : "ghost"}`} aria-label="Settings" title="Settings" onClick={() => navigate("/settings")}>
@@ -105,7 +125,7 @@ function Shell() {
           </button>
         </div>
       </header>
-      <main className="main">
+      <main className="main page-in" key={path}>
         {path === "/" && <Overview key={bump} state={s} onSync={runSync} syncing={live} reload={() => void state.reload()} />}
         {path === "/applications" && <Applications key={bump} />}
         {path === "/inbox" && <InboxPage key={bump} onChange={() => void state.reload()} />}
@@ -114,6 +134,60 @@ function Shell() {
         {path === "/apply" && <AutoApply state={s} />}
         {path === "/settings" && <Settings state={s} reload={() => void state.reload()} />}
       </main>
+    </div>
+  );
+}
+
+/** Runs a change that repaints the whole page as one cross-fade, where the browser can. */
+function smoothly(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!doc.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  doc.startViewTransition(() => flushSync(change));
+}
+
+/** Sound effects and the generated soundtrack, each on its own switch. */
+function SoundMenu() {
+  const prefs = useSound();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest(".palette")) && setOpen(false);
+    addEventListener("mousedown", close);
+    addEventListener("keydown", close);
+    return () => (removeEventListener("mousedown", close), removeEventListener("keydown", close));
+  }, [open]);
+  const flip = (k: "effects" | "music") => {
+    const next = !prefs[k];
+    setSound({ [k]: next });
+    if (k === "effects" ? next : prefs.effects) sound.toggle(next);
+  };
+  return (
+    <div className="palette">
+      <button className={`btn icon ghost ${prefs.music ? "playing" : ""}`} aria-label="Sound" title="Sound" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {prefs.music ? <Music /> : prefs.effects ? <Volume2 /> : <VolumeX />}
+      </button>
+      {open && (
+        <div className="palette-menu sound-menu" role="menu">
+          <label className="sound-row">
+            <span className="grow">
+              <span style={{ display: "block" }}>Sound effects</span>
+              <span className="faint">Clicks, chimes when things get done</span>
+            </span>
+            <button type="button" role="switch" aria-checked={prefs.effects} className={`switch ${prefs.effects ? "on" : ""}`} onClick={() => flip("effects")} />
+          </label>
+          <label className="sound-row">
+            <span className="grow">
+              <span style={{ display: "block" }}>Ambient music</span>
+              <span className="faint">Slow pads, made as it plays</span>
+            </span>
+            <button type="button" role="switch" aria-checked={prefs.music} className={`switch ${prefs.music ? "on" : ""}`} onClick={() => flip("music")} />
+          </label>
+          <label className="sound-row">
+            <span className="faint" style={{ width: 54 }}>Volume</span>
+            <input type="range" className="range" min={0} max={1} step={0.05} value={prefs.volume} onChange={(e) => setSound({ volume: Number(e.target.value) })} aria-label="Volume" />
+          </label>
+        </div>
+      )}
     </div>
   );
 }
@@ -180,7 +254,7 @@ function Announce({ news, onSeen }: { news: AppState["news"]; onSeen: () => void
         ))}
         {news.length > 3 && ` and ${news.length - 3} more`}
       </span>
-      <button onClick={onSeen}>
+      <button onClick={() => (sound.whoosh(), onSeen())}>
         Mark seen <ArrowRight size={16} />
       </button>
     </div>

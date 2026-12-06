@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type LucideIcon } from "lucide-react";
 import type { Employment, Pay, Stage, Status } from "./api";
 import { CoLogo } from "./art";
+import { sound } from "./sound";
 
 /* ── status & stage ────────────────────────────────────────── */
 
@@ -146,7 +147,10 @@ export const useToast = () => useContext(ToastCtx);
 
 export function ToastHost({ children }: { children: ReactNode }) {
   const [t, setT] = useState<Toast>(null);
-  const show = useCallback((text: string, bad?: boolean) => setT({ text, bad }), []);
+  const show = useCallback((text: string, bad?: boolean) => {
+    if (bad) sound.error();
+    setT({ text, bad });
+  }, []);
   useEffect(() => {
     if (!t) return;
     const id = setTimeout(() => setT(null), t.bad ? 6000 : 3200);

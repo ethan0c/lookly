@@ -217,6 +217,8 @@ export async function syncAll(onStep?: (total: SyncResult) => void): Promise<Syn
 }
 
 /** The verification run: the whole range again, for assessments, interviews and rejections that were missed. */
+/** Files whatever in the inbox queue can be filed without you; the rest stays. */
+export const sortInbox = (onStep?: (total: SyncResult) => void) => runAll("/api/inbox/sort", onStep);
 export const verifyAll = (onStep?: (total: SyncResult) => void) => runAll("/api/verify", onStep);
 
 async function runAll(path: string, onStep?: (total: SyncResult) => void): Promise<SyncResult> {

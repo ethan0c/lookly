@@ -3,6 +3,7 @@ import { ArrowRight, Check, RefreshCw } from "lucide-react";
 import type { Application } from "../api";
 import { CoLogo, domainOf, Gem, gemOfStage, Scene, useCountUp, type GemKind } from "../art";
 import { ago, fmtDate, navigate, STAGES, STAGE_LABEL, useToast } from "../ui";
+import { sound } from "../sound";
 
 const DAY = 86_400_000;
 /** When an assessment invite gives no date, it is treated as due a week after it arrived. */
@@ -212,12 +213,13 @@ function TodoList({ t }: { t: TodayData }) {
   const [leaving, setLeaving] = useState<string | null>(null);
   const by = (g: GemKind) => t.todos.filter((x) => x.gem === g).length;
   const tick = (key: string) => {
+    sound.done();
     setLeaving(key);
     setTimeout(() => {
       t.mark(key, true);
       setLeaving(null);
       toast("Done. It comes back if the application moves on.");
-    }, 280);
+    }, 420);
   };
   return (
     <div className="card lk-up" style={{ animationDelay: "0.1s" }}>
@@ -241,8 +243,8 @@ function TodoList({ t }: { t: TodayData }) {
             <div>Assessments, interviews, recruiter emails and offers show up here.</div>
           </div>
         )}
-        {t.todos.slice(0, 9).map((x) => (
-          <div key={x.key} className={`todo ${leaving === x.key ? "lk-out" : ""}`}>
+        {t.todos.slice(0, 9).map((x, i) => (
+          <div key={x.key} className={`todo lk-up ${leaving === x.key ? "leaving" : ""}`} style={{ animationDelay: `${0.14 + i * 0.04}s` }}>
             <button className="todo-check" aria-label={`Mark done: ${x.title}, ${x.app.company}`} title="Mark done" onClick={() => tick(x.key)}>
               <Check />
             </button>
