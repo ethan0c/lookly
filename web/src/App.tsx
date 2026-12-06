@@ -10,9 +10,8 @@ import { Applications } from "./pages/Applications";
 import { InboxPage } from "./pages/Inbox";
 import { AutoApply } from "./pages/AutoApply";
 import { Settings } from "./pages/Settings";
-import { AuditPage } from "./pages/Audit";
 import { PayPage } from "./pages/Pay";
-import { ComparePage } from "./pages/Compare";
+import { InsightsPage } from "./pages/Insights";
 
 export function App() {
   return (
@@ -25,6 +24,13 @@ export function App() {
 function Shell() {
   const loc = useLocation();
   const path = loc.split("?")[0] ?? "/";
+  // Pages that moved: the email audit is in Settings, Compare is a tab of Pay.
+  useEffect(() => {
+    if (path === "/audit") history.replaceState(null, "", "/settings#audit");
+    else if (path === "/compare") history.replaceState(null, "", "/pay#compare");
+    else return;
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, [path]);
   const state = useData<AppState>("/api/state", 15000);
   const toast = useToast();
   const [theme, setTheme] = useState(document.documentElement.dataset.theme ?? "light");
@@ -94,8 +100,6 @@ function Shell() {
     { to: "/applications", label: "Applications" },
     { to: "/inbox", label: "Inbox", count: s?.pendingInbox ?? 0 },
     { to: "/pay", label: "Pay" },
-    { to: "/compare", label: "Compare" },
-    { to: "/audit", label: "Email audit" },
     { to: "/apply", label: "Auto-apply", mac: hosted },
   ];
 
@@ -110,7 +114,7 @@ function Shell() {
         <nav className="top-nav" aria-label="Pages" ref={navRef}>
           {ink && <span className="nav-ink" style={{ transform: `translateX(${ink.x}px)`, width: ink.w }} aria-hidden />}
           {nav.map((n) => (
-            <button key={n.to} className={`nav-item ${path === n.to ? "on" : ""}`} aria-current={path === n.to ? "page" : undefined} onClick={() => navigate(n.to)}>
+            <button key={n.to} className={`nav-item ${(path === "/insights" ? "/" : path) === n.to ? "on" : ""}`} aria-current={(path === "/insights" ? "/" : path) === n.to ? "page" : undefined} onClick={() => navigate(n.to)}>
               {n.label}
               {n.count ? <span className="nav-count">{n.count}</span> : null}
               {"mac" in n && n.mac ? <span className="nav-count quiet">Mac</span> : null}
@@ -167,9 +171,8 @@ function Shell() {
         {path === "/applications" && <Applications key={bump} />}
         {path === "/inbox" && <InboxPage key={bump} onChange={() => void state.reload()} />}
         {path === "/pay" && <PayPage key={bump} />}
-        {path === "/compare" && <ComparePage key={bump} />}
-        {path === "/audit" && <AuditPage key={bump} state={s} onChange={() => void state.reload()} />}
-        {path === "/apply" && <AutoApply state={s} />}
+        {path === "/insights" && <InsightsPage key={bump} />}
+        {path === "/apply" && <AutoApply state={s} reload={() => void state.reload()} />}
         {path === "/settings" && <Settings state={s} reload={() => void state.reload()} />}
       </main>
     </div>

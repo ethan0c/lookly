@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, EyeOff, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "../icons";
 import { api, useData, waitTask, type AppState, type QueueJob, type Review, type ReviewField, type Task } from "../api";
-import { fmtDate, Monogram, navigate, Skel, SkelRows, useToast } from "../ui";
+import { fmtDate, Monogram, Skel, SkelRows, useToast } from "../ui";
 import { domainOf, Scene } from "../art";
+import { JevSetup } from "./JevSetup";
 import { sound } from "../sound";
 
 type Filter = "prepared" | "queued" | "all";
 const QUEUED = new Set(["queued", "needs_review"]);
 
-export function AutoApply({ state }: { state: AppState | null }) {
+export function AutoApply({ state, reload }: { state: AppState | null; reload: () => void }) {
   if (state?.mode === "hosted") return <OnYourMac />;
-  return <AutoApplyLocal state={state} />;
+  return <AutoApplyLocal state={state} reload={reload} />;
 }
 
 function OnYourMac() {
@@ -38,7 +39,13 @@ function OnYourMac() {
   );
 }
 
-function AutoApplyLocal({ state }: { state: AppState | null }) {
+function AutoApplyLocal({ state, reload }: { state: AppState | null; reload: () => void }) {
+  // Forms to review and send, or the setup behind them: jev's checkout, your details and its rules.
+  const [view, setView] = useState<"forms" | "details">(() => (new URLSearchParams(location.search).has("jev") || location.hash === "#details" ? "details" : "forms"));
+  const show = (v: "forms" | "details") => {
+    setView(v);
+    history.replaceState(null, "", v === "details" ? "/apply#details" : "/apply");
+  };
   const q = useData<{ state: NonNullable<AppState["jev"]>; jobs: QueueJob[]; active: Task | null; hidden: boolean }>("/api/jev/queue", 10000);
   const toast = useToast();
   const hidden = q.data?.hidden ?? true;
@@ -132,7 +139,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
               </option>
             ))}
           </select>
-          <button className="link-arrow" onClick={() => navigate("/settings?jev=1")} title="What jev writes into forms, and the rules the unattended run follows">
+          <button className="link-arrow" onClick={() => (show("details"), document.getElementById("apply-tabs")?.scrollIntoView({ behavior: "smooth" }))} title="What jev writes into forms, and the rules the unattended run follows">
             Your details and rules <ArrowRight />
           </button>
           <button className="btn-chip" onClick={switchBrowser} disabled={!!q.data?.active} title="Where jev's Chrome runs">
@@ -147,10 +154,10 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         <div className="banner warn" style={{ marginBottom: 16 }}>
           <AlertTriangle />
           <div className="grow">
-            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout in Settings.
+            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout.
           </div>
-          <button className="btn sm" onClick={() => navigate("/settings")}>
-            Settings
+          <button className="btn sm" onClick={() => show("details")}>
+            Set it up
           </button>
         </div>
       )}
@@ -169,7 +176,18 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
       )}
 
-      {autoTask && (
+      <div className="seg page-tabs" role="tablist" id="apply-tabs">
+        <button role="tab" aria-selected={view === "forms"} className={view === "forms" ? "on" : ""} onClick={() => show("forms")}>
+          Forms
+        </button>
+        <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => show("details")}>
+          Your details and rules
+        </button>
+      </div>
+
+      {view === "details" && <JevSetup state={state} reload={reload} />}
+
+      {view === "forms" && autoTask && (
         <div className="stack" style={{ gap: 8, marginBottom: 16 }}>
           <TaskLog task={autoTask} />
           {autoRunning && (
@@ -185,6 +203,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
       )}
 
+      {view === "forms" && (
       <div className="apply">
         <div className="card jobs">
           <div style={{ padding: 12, borderBottom: "1px solid var(--line)" }} className="stack">
@@ -229,17 +248,29 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
 
         <div>
-          {!job && <HowItWorks />}
+          {!job && <HowItWorks brief={!!q.data?.jobs.some((j) => j.status === "applied")} />}
           {job && !job.prepared && <Prepare key={job.id} job={job} busy={!!q.data?.active} onDone={() => void q.reload()} />}
           {job && job.prepared && <ReviewPanel key={job.id} job={job} busy={!!q.data?.active} onChanged={() => void q.reload()} />}
         </div>
       </div>
+      )}
     </div>
     </>
   );
 }
 
-function HowItWorks() {
+/** The first time, how a form goes from filled to sent. After the first send, just a prompt. */
+function HowItWorks({ brief }: { brief: boolean }) {
+  if (brief)
+    return (
+      <div className="card">
+        <div className="empty" style={{ padding: 40 }}>
+          <Wand2 />
+          <h3>Pick a job to start</h3>
+          <div>Filled forms wait under "To review"; anything else can be prepared from the queue.</div>
+        </div>
+      </div>
+    );
   const steps = [
     { icon: Play, title: "Prepare", text: "jev opens the form in Chrome, out of sight unless you ask for the window, and fills page one. Nothing is sent." },
     { icon: Eye, title: "Review", text: "Every answer is listed next to what the page shows. Identity and work questions are flagged and must be confirmed." },

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { ExternalLink, Plus, Search, Star, Trash2 } from "../icons";
+import { ChevronRight, ExternalLink, Plus, Search, Star, Trash2 } from "../icons";
+import { ComparePanel } from "./Compare";
 import { api, useData, type CompData, type Compensation, type Employment, type Housing, type Offer } from "../api";
 import { fmtDate, fmtGap, keepTitle, SkelTable, TYPE_LABEL, useToast } from "../ui";
 
@@ -200,30 +201,148 @@ export function PayPage() {
   };
 
   const missing = (data?.applied ?? []).filter((a) => !a.has && TYPES.includes(a.type));
+  const [tab, setTab] = useState<Tab>(() => tabOf(location.hash));
+  const go = (t: Tab) => {
+    setTab(t);
+    history.replaceState(null, "", t === "internship" ? "/pay" : `/pay#${t}`);
+  };
+  const [shown, setShown] = useState(15);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [showMissing, setShowMissing] = useState(false);
+  const toggle = (k: string) =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+
+  const ofType = (type: Employment) => {
+    const pay = (c: Compensation) => (type === "full_time" ? (c.total ?? c.base ?? 0) : (c.hourly ?? 0));
+    const sorted = (data?.rows ?? []).filter((r) => r.employment_type === type).sort((x, y) => Number(y.offer) - Number(x.offer) || (order === "keep" ? (y.keep?.amount ?? -Infinity) - (x.keep?.amount ?? -Infinity) : pay(y) - pay(x)));
+    // One row per company: its best figure, with the others behind an arrow.
+    const groups = new Map<string, Compensation[]>();
+    for (const c of sorted) {
+      const k = c.company.toLowerCase();
+      groups.set(k, [...(groups.get(k) ?? []), c]);
+    }
+    return [...groups.entries()];
+  };
+  const contract = ofType("contract").length > 0;
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "internship", label: "Internships" },
+    { key: "full_time", label: "Full-time" },
+    ...(contract ? [{ key: "contract" as Tab, label: "Contract" }] : []),
+    { key: "compare", label: "Compare offers" },
+  ];
+  const type = tab === "compare" ? null : tab;
+  const groups = type ? ofType(type) : [];
+  const missingHere = type ? missing.filter((m) => m.type === type) : [];
+
+  const row = (c: Compensation, type: Employment, extra?: { k: string; more: number }) => (
+    <tr key={c.id} style={{ cursor: "default" }} className={`hover-actions${(c.vs ?? 0) > 0 ? " row-better" : c.offer ? " row-offer" : ""}${extra ? "" : " sub-row"}`}>
+      <td>
+        <div className="row" style={{ gap: 6 }}>
+          {extra && extra.more > 0 ? (
+            <button className="btn sm icon ghost expand" aria-expanded={open.has(extra.k)} aria-label={`${extra.more} more figures for ${c.company}`} onClick={() => toggle(extra.k)}>
+              <ChevronRight style={{ transform: open.has(extra.k) ? "rotate(90deg)" : undefined }} />
+            </button>
+          ) : (
+            <span className="expand-gap" />
+          )}
+          <div>
+            {extra ? <b>{c.company}</b> : <span className="faint">Also on file</span>}
+            {extra && extra.more > 0 && <span className="faint" style={{ fontSize: 12 }}> +{extra.more}</span>}
+            {c.offer ? (
+              <div>
+                <span className="pay-tag offer">your offer</span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </td>
+      <td className="muted" style={{ maxWidth: 260 }}>
+        <div className="clamp-2" title={[c.role, c.level].filter(Boolean).join(" · ")}>
+          {[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}
+        </div>
+        {c.fit === "above" && (
+          <span className="pay-tag above" title="A level above where a new graduate is hired, so it is not compared with your offer. Research again for the entry level.">
+            above your level
+          </span>
+        )}
+      </td>
+      <td className="num" title={type === "full_time" ? [c.base && `Base ${usdText(c.base)}`, c.stock && `Stock ${usdText(c.stock)}`, c.bonus && `Bonus ${usdText(c.bonus)}`].filter(Boolean).join(" · ") : undefined}>
+        <Headline c={c} value={type === "full_time" ? (c.total ?? c.base) : c.hourly} />
+      </td>
+      <td className="num">
+        <Kept c={c} />
+      </td>
+      <td style={{ maxWidth: 170 }}>
+        <Perks c={c} />
+      </td>
+      <td style={{ minWidth: 140 }}>
+        {c.source_url ? (
+          <a href={c.source_url} target="_blank" rel="noreferrer noopener" className="pay-link row" style={{ gap: 4 }}>
+            {c.source_name ?? "Source"} <ExternalLink size={12} />
+          </a>
+        ) : (
+          (c.source_name ?? <span className="faint">No source</span>)
+        )}
+        <div className="faint" style={{ fontSize: 11.5, marginTop: 2 }} title={`${c.confidence} confidence · retrieved ${fmtDate(c.retrieved_at)}${c.location ? ` · ${c.location}` : ""}`}>
+          {[c.year ? String(c.year) : "No year", c.origin === "research" ? "AI research" : c.origin === "manual" ? "entered by you" : "imported"].join(" · ")}
+        </div>
+      </td>
+      <td>
+        <span className="row actions" style={{ gap: 2, justifyContent: "flex-end" }}>
+          <button className={`btn sm icon ghost${c.offer ? " on" : ""}`} aria-label={c.offer ? `${c.company} is not my offer` : `Mark ${c.company} as my offer`} title={c.offer ? "Your offer. Click to unmark." : "Mark as an offer made to me"} onClick={() => markOffer(c)}>
+            <Star fill={c.offer ? "currentColor" : "none"} />
+          </button>
+          <button className="btn sm icon ghost" aria-label={`Remove ${c.company}`} onClick={() => remove(c)}>
+            <Trash2 />
+          </button>
+        </span>
+      </td>
+    </tr>
+  );
 
   return (
     <div className="page">
       <div className="page-head">
         <div>
           <div className="page-title">Pay</div>
-          <div className="page-sub">What the companies you applied to have historically paid, with their sources, and what each would leave you after rent and everyday costs in its city.</div>
+          <div className="page-sub">What companies you applied to pay, and what it would leave you after living costs.</div>
         </div>
         <div className="page-actions">
-          <div className="seg" role="group" aria-label="Order">
-            <button className={order === "pay" ? "on" : ""} onClick={() => setOrder("pay")}>
-              By pay
-            </button>
-            <button className={order === "keep" ? "on" : ""} onClick={() => setOrder("keep")}>
-              By what you keep
-            </button>
-          </div>
-          <button className="btn primary" onClick={() => setAdding(!adding)}>
+          <button className="btn primary" onClick={() => (setAdding(!adding), tab === "compare" && go("internship"))}>
             <Plus /> Add a figure
           </button>
         </div>
       </div>
 
-      {adding && (
+      <div className="row between wrap page-tabs" style={{ gap: 12 }}>
+        <div className="seg" role="tablist">
+          {tabs.map((t) => (
+            <button key={t.key} role="tab" aria-selected={tab === t.key} className={tab === t.key ? "on" : ""} onClick={() => (go(t.key), setShown(15))}>
+              {t.label}
+              {data && t.key !== "compare" && <span className="num faint">{ofType(t.key).length}</span>}
+            </button>
+          ))}
+        </div>
+        {type && (
+          <div className="seg" role="group" aria-label="Order">
+            <button className={order === "pay" ? "on" : ""} onClick={() => setOrder("pay")}>
+              Highest pay
+            </button>
+            <button className={order === "keep" ? "on" : ""} onClick={() => setOrder("keep")}>
+              Most left over
+            </button>
+          </div>
+        )}
+      </div>
+
+      {tab === "compare" && <ComparePanel />}
+
+      {adding && type && (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-body">
             <div className="form-grid">
@@ -286,192 +405,108 @@ export function PayPage() {
         </div>
       )}
 
-      {data && <OfferStrip offers={data.offers} />}
+      {type && data && <OfferStrip offers={data.offers} />}
 
-      {TYPES.map((type) => {
-        const pay = (c: Compensation) => (type === "full_time" ? (c.total ?? c.base ?? 0) : (c.hourly ?? 0));
-        const rows = (data?.rows ?? []).filter((r) => r.employment_type === type).sort((x, y) => (order === "keep" ? (y.keep?.amount ?? -Infinity) - (x.keep?.amount ?? -Infinity) : pay(y) - pay(x)));
-        if (type === "contract" && !rows.length) return null;
-        return (
-          <div key={type} className="card" style={{ marginBottom: 16 }}>
-            <div className="card-head">
-              <div>
-                <div className="card-title">{type === "internship" ? "Internships, by hourly pay" : type === "full_time" ? "Full-time roles, by yearly total" : "Contract roles, by hourly pay"}</div>
-                <div className="card-sub">{order === "keep" ? "Most left after living costs first" : "Highest first"}</div>
-              </div>
-            </div>
-            <div className="table-wrap">
-              <table className="t" style={{ fontSize: 13 }}>
-                <thead>
-                  <tr>
-                    <th>Company</th>
-                    <th>Role or level</th>
-                    {type === "full_time" ? (
-                      <>
-                        <th>Base</th>
-                        <th>Stock</th>
-                        <th>Bonus</th>
-                        <th>Total</th>
-                      </>
-                    ) : (
-                      <th>Hourly</th>
-                    )}
-                    <th title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</th>
-                    <th>Perks</th>
-                    <th>Location</th>
-                    <th>Source</th>
-                    <th />
+      {type && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="table-wrap">
+            <table className="t" style={{ fontSize: 13 }}>
+              <thead>
+                <tr>
+                  <th>Company</th>
+                  <th>Role or level</th>
+                  <th>{type === "full_time" ? "Total a year" : "Hourly"}</th>
+                  <th title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</th>
+                  <th>Perks</th>
+                  <th>Source</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {!data && <SkelTable rows={6} cols={[120, 180, 70, 80, 80, 110, 40]} />}
+                {groups.slice(0, shown).flatMap(([k, list]) => [row(list[0]!, type, { k, more: list.length - 1 }), ...(open.has(k) ? list.slice(1).map((c) => row(c, type)) : [])])}
+                {data && !groups.length && (
+                  <tr style={{ cursor: "default" }}>
+                    <td colSpan={7} className="faint">
+                      No figures yet.
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [110, 130, 56, 56, 56, 64, 64, 80, 80, 110, 40] : [110, 130, 56, 64, 80, 80, 110, 40]} />}
-                  {rows.map((c) => (
-                    <tr key={c.id} style={{ cursor: "default" }} className={(c.vs ?? 0) > 0 ? "row-better" : c.offer ? "row-offer" : ""}>
-                      <td>
-                        <b>{c.company}</b>
-                        {c.offer ? (
-                          <div>
-                            <span className="pay-tag offer">your offer</span>
-                          </div>
-                        ) : null}
-                      </td>
-                      <td className="muted">
-                        {[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}
-                        {c.fit === "above" && (
-                          <div>
-                            <span className="pay-tag above" title="A level above where a new graduate is hired, so it is not compared with your offer or used as this company's pay. Research again for the entry level.">
-                              above your level
-                            </span>
-                          </div>
-                        )}
-                      </td>
-                      {type === "full_time" ? (
-                        <>
-                          <td className="num">{usd(c.base, c.currency)}</td>
-                          <td className="num">{usd(c.stock, c.currency)}</td>
-                          <td className="num">{usd(c.bonus, c.currency)}</td>
-                          <td className="num">
-                            <Headline c={c} value={c.total ?? c.base} />
-                          </td>
-                        </>
-                      ) : (
-                        <td className="num">
-                          <Headline c={c} value={c.hourly} />
-                        </td>
-                      )}
-                      <td className="num">
-                        <Kept c={c} />
-                      </td>
-                      <td style={{ maxWidth: 180 }}>
-                        <Perks c={c} />
-                      </td>
-                      <td className="muted" style={{ maxWidth: 160 }}>
-                        {c.location ?? <span className="faint">—</span>}
-                      </td>
-                      <td style={{ minWidth: 130 }}>
-                        {c.source_url ? (
-                          <a href={c.source_url} target="_blank" rel="noreferrer noopener" className="row" style={{ gap: 4, textDecoration: "underline", textUnderlineOffset: 3 }}>
-                            {c.source_name ?? "Source"} <ExternalLink size={12} />
-                          </a>
-                        ) : (
-                          (c.source_name ?? <span className="faint">No source given</span>)
-                        )}
-                        <div className="faint" style={{ fontSize: 11.5, marginTop: 2 }} title={`Retrieved ${fmtDate(c.retrieved_at)}`}>
-                          {[c.year ? String(c.year) : "No year", `${c.confidence} confidence`, c.origin === "research" ? "AI research" : c.origin === "manual" ? "entered by you" : "imported"].join(" · ")}
-                        </div>
-                      </td>
-                      <td>
-                        <span className="row" style={{ gap: 2, justifyContent: "flex-end" }}>
-                          <button className={`btn sm icon ghost${c.offer ? " on" : ""}`} aria-label={c.offer ? `${c.company} is not my offer` : `Mark ${c.company} as my offer`} title={c.offer ? "Your offer. Click to unmark." : "Mark as an offer made to me"} onClick={() => markOffer(c)}>
-                            <Star fill={c.offer ? "currentColor" : "none"} />
-                          </button>
-                          <button className="btn sm icon ghost" aria-label={`Remove ${c.company}`} onClick={() => remove(c)}>
-                            <Trash2 />
-                          </button>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                  {data && !rows.length && (
-                    <tr style={{ cursor: "default" }}>
-                      <td colSpan={11} className="faint">
-                        No figures yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                )}
+              </tbody>
+            </table>
+            {groups.length > shown && (
+              <button className="show-more" onClick={() => setShown(shown + 15)}>
+                Show {Math.min(15, groups.length - shown)} more of {groups.length - shown}
+              </button>
+            )}
           </div>
-        );
-      })}
+        </div>
+      )}
 
-      <div className="card">
-        <div className="card-head">
-          <div>
-            <div className="card-title">Not available yet</div>
-            <div className="card-sub">
-              {data?.ai
-                ? "Companies you applied to with no sourced figure. Research tries Levels.fyi first, then the wider web, and keeps a figure only when it comes with a link to the page it is from."
-                : "Companies you applied to with no sourced figure. Add one by hand, or set ANTHROPIC_API_KEY to research them."}
-            </div>
-          </div>
-          {data?.ai && missing.length > 0 && (
-            <div className="row">
+      {type && data && missingHere.length > 0 && (
+        <div className="card soft">
+          <div className="card-body row between wrap" style={{ gap: 12 }}>
+            <div>
+              <b style={{ fontWeight: 500 }}>
+                {missingHere.length} compan{missingHere.length === 1 ? "y" : "ies"} you applied to have no figure yet.
+              </b>{" "}
+              <button className="link-btn" onClick={() => setShowMissing(!showMissing)}>
+                {showMissing ? "Hide" : "Show them"}
+              </button>
               {all && (
-                <span className="faint num" style={{ fontSize: 12.5 }}>
+                <span className="faint num" style={{ fontSize: 12.5, marginLeft: 10 }}>
                   {all.done} of {all.of} searched · {all.found} found
                 </span>
               )}
-              {all ? (
+            </div>
+            {data.ai &&
+              (all ? (
                 <button className="btn" onClick={() => (stopAll.current = true)}>
                   Stop
                 </button>
               ) : (
-                <button className="btn primary" disabled={busy !== null} onClick={() => researchAll(missing)}>
-                  <Search /> Research all {missing.length}
+                <button className="btn primary" disabled={busy !== null} onClick={() => researchAll(missingHere)} title="Levels.fyi first, then the wider web. A figure is kept only with a link to the page it is from.">
+                  <Search /> Research all {missingHere.length}
                 </button>
-              )}
+              ))}
+          </div>
+          {showMissing && (
+            <div className="table-wrap">
+              <table className="t" style={{ fontSize: 13 }}>
+                <tbody>
+                  {missingHere.map((m) => (
+                    <tr key={`${m.company}|${m.type}`} style={{ cursor: "default" }} className="hover-actions">
+                      <td>
+                        <b>{m.company}</b>
+                      </td>
+                      <td className="muted">{m.role}</td>
+                      <td>
+                        <span className="row actions" style={{ justifyContent: "flex-end", gap: 6 }}>
+                          <button className="btn sm ghost" onClick={() => (setForm({ ...BLANK, company: m.company, role: m.role, employment_type: m.type }), setAdding(true), window.scrollTo({ top: 0 }))}>
+                            Enter
+                          </button>
+                          {data.ai && (
+                            <button className="btn sm" disabled={busy !== null} onClick={() => research(m.company, m.role, m.type)}>
+                              <Search className={searching(`${m.company}|${m.type}`) ? "spin" : ""} /> {searching(`${m.company}|${m.type}`) ? "Searching" : "Research"}
+                            </button>
+                          )}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </div>
-        <div className="table-wrap">
-          <table className="t" style={{ fontSize: 13 }}>
-            <tbody>
-              {!data && <SkelTable rows={4} cols={[110, 160, 70, 140]} />}
-              {missing.map((m) => (
-                <tr key={`${m.company}|${m.type}`} style={{ cursor: "default" }}>
-                  <td>
-                    <b>{m.company}</b>
-                  </td>
-                  <td className="muted">{m.role}</td>
-                  <td className="muted">{TYPE_LABEL[m.type]}</td>
-                  <td>
-                    <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
-                      <button className="btn sm ghost" onClick={() => (setForm({ ...BLANK, company: m.company, role: m.role, employment_type: m.type }), setAdding(true), window.scrollTo({ top: 0 }))}>
-                        Enter
-                      </button>
-                      {data?.ai && (
-                        <button className="btn sm" disabled={busy !== null} onClick={() => research(m.company, m.role, m.type)}>
-                          <Search className={searching(`${m.company}|${m.type}`) ? "spin" : ""} /> {searching(`${m.company}|${m.type}`) ? "Searching" : "Research"}
-                        </button>
-                      )}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-              {data && !missing.length && (
-                <tr style={{ cursor: "default" }}>
-                  <td className="faint">Every company you applied to has a figure, or you have no applications yet.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
+
+type Tab = Employment | "compare";
+const tabOf = (hash: string): Tab => (hash === "#compare" ? "compare" : hash === "#full_time" ? "full_time" : hash === "#contract" ? "contract" : "internship");
+const usdText = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
 function Field({ label, value, on, hint }: { label: string; value: string; on: (v: string) => void; hint?: string }) {
   const id = `p-${label.replace(/\W+/g, "-").toLowerCase()}`;

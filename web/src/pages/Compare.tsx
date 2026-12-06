@@ -16,7 +16,7 @@ const num = (s: string) => (s.trim() && Number.isFinite(Number(s.replace(/[$,]/g
  * where the job is. Anything that beats the best real offer is green. Full-time choices are judged at
  * the level a new graduate is hired at.
  */
-export function ComparePage() {
+export function ComparePanel() {
   const { data, setData } = useData<CompareData>("/api/compare");
   const toast = useToast();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -57,18 +57,7 @@ export function ComparePage() {
     setDraft({ id: i.id, kind: i.kind, company: i.company, role: i.role ?? "", amount: String(i.amount), location: i.location ?? "", housing: i.housing ?? "", housing_value: i.housing_value ? String(i.housing_value) : "", signing: i.signing ? String(i.signing) : "", perks: i.perks ?? "" });
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="page-title">Compare</div>
-          <div className="page-sub">Your offers and what-ifs side by side, on what each leaves you once rent, everyday costs and perks in its city are counted.</div>
-        </div>
-        <div className="page-actions">
-          <button className="btn primary" disabled={!data} onClick={() => setDraft({ ...BLANK })}>
-            <Plus /> Add a what-if
-          </button>
-        </div>
-      </div>
+    <div>
 
       <PathCard data={data} editing={editingPath} setEditing={setEditingPath} onSave={(path) => data && save(data.hypotheticals, path).then((ok) => ok && setEditingPath(false))} />
 

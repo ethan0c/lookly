@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Plus, X } from "../icons";
+import { CircleAlert, Plus, X } from "../icons";
 import { api, useData } from "../api";
 import { useToast } from "../ui";
 
@@ -37,9 +37,13 @@ function Field({ name, value, onChange }: { name: string; value: J; onChange: (v
   const id = useRef(`jf-${Math.random().toString(36).slice(2)}`).current;
   const help = HELP[name];
   const head = (
-    <label htmlFor={id}>
+    <label htmlFor={id} className="row" style={{ gap: 6 }}>
       {label(name)}
-      {help && <span className="faint" style={{ display: "block", fontWeight: 400 }}>{help}</span>}
+      {help && (
+        <span className="hint" title={help} aria-label={help}>
+          ?
+        </span>
+      )}
     </label>
   );
   if (typeof value === "boolean")
@@ -90,7 +94,7 @@ function Group({ value, onChange }: { value: Obj; onChange: (v: Obj) => void }) 
       )}
       {entries.filter(([, v]) => isObj(v)).map(([k, v]) => (
         <div key={k} className="stack" style={{ gap: 8 }}>
-          <div className="section-title">{label(k)}</div>
+          <div className="group-title">{label(k)}</div>
           <Group value={v as Obj} onChange={(x) => set(k, x)} />
         </div>
       ))}
@@ -99,15 +103,21 @@ function Group({ value, onChange }: { value: Obj; onChange: (v: Obj) => void }) 
         return (
           <div key={k} className="stack" style={{ gap: 8 }}>
             <div className="row between">
-              <div className="section-title">{label(k)}</div>
+              <div className="group-title">
+                {label(k)}
+                {HELP[k] && (
+                  <span className="hint" title={HELP[k]} aria-label={HELP[k]}>
+                    ?
+                  </span>
+                )}
+              </div>
               <button className="btn sm ghost" onClick={() => set(k, [...rows, blank(rows[0]!) as Obj])}>
                 <Plus /> Add
               </button>
             </div>
-            {HELP[k] && <div className="faint" style={{ fontSize: 12.5 }}>{HELP[k]}</div>}
             {rows.map((row, i) => (
-              <div key={i} className="card soft">
-                <div className="card-body stack" style={{ gap: 10 }}>
+              <div key={i} className="group-row">
+                <div className="stack" style={{ gap: 10 }}>
                   <Group value={row} onChange={(x) => set(k, rows.map((r, j) => (j === i ? x : r)))} />
                   <div className="row" style={{ justifyContent: "flex-end" }}>
                     <button className="btn sm ghost" disabled={rows.length === 1} title={rows.length === 1 ? "The last one is kept so a new one can be added from it; clear its boxes instead" : undefined} onClick={() => set(k, rows.filter((_, j) => j !== i))}>
@@ -146,13 +156,27 @@ function Doc({ kind, title, sub, value, onSaved }: { kind: "profile" | "policy";
       setSaving(false);
     }
   };
-  // Top-level objects and lists of rows fold away; the plain values sit together under "Basics".
+  // The plain values sit together under "Basics"; each object or list of rows is a section of its own,
+  // the ones people change most first, and one shown at a time.
   const entries = Object.entries(draft);
   const folds = entries.filter(([, v]) => isObj(v) || (Array.isArray(v) && v.some(isObj)));
   const basics = Object.fromEntries(entries.filter(([k]) => !folds.some(([f]) => f === k)));
-  const sections: [string, Obj][] = [...(Object.keys(basics).length ? [["Basics", basics] as [string, Obj]] : []), ...folds.map(([k, v]) => [k, isObj(v) ? v : { [k]: v }] as [string, Obj])];
+  const all: [string, Obj][] = [...(Object.keys(basics).length ? [["Basics", basics] as [string, Obj]] : []), ...folds.map(([k, v]) => [k, isObj(v) ? v : { [k]: v }] as [string, Obj])];
+  const rank = (k: string) => {
+    const i = FIRST.indexOf(k.toLowerCase());
+    return i === -1 ? FIRST.length : i;
+  };
+  const sections = [...all].sort((a, b) => rank(a[0]) - rank(b[0]));
+  const main = sections.filter(([k]) => rank(k) < FIRST.length);
+  const rest = sections.filter(([k]) => rank(k) >= FIRST.length);
+  const current = sections.find(([k]) => k === open) ?? sections[0];
+  const item = ([k]: [string, Obj]) => (
+    <button key={k} className={current?.[0] === k ? "on" : ""} onClick={() => setOpen(k)}>
+      {label(k)}
+    </button>
+  );
   return (
-    <div className="card" style={{ marginTop: 14 }}>
+    <div className="card" style={{ marginBottom: 16 }}>
       <div className="card-head">
         <div>
           <div className="card-title">{title}</div>
@@ -165,46 +189,55 @@ function Doc({ kind, title, sub, value, onSaved }: { kind: "profile" | "policy";
             </button>
           )}
           <button className="btn primary" disabled={!dirty || saving} onClick={save}>
-            {saving ? "Saving" : "Save"}
+            {saving ? "Saving" : dirty ? "Save changes" : "Saved"}
           </button>
         </div>
       </div>
       {refused && (
-        <div className="banner bad" style={{ margin: "0 20px 12px", whiteSpace: "pre-wrap" }}>
+        <div className="banner bad" style={{ margin: "12px 24px 0", whiteSpace: "pre-wrap" }}>
           <CircleAlert />
           <div className="grow">{refused}</div>
         </div>
       )}
-      <div>
-        {sections.map(([k, v]) => {
-          const shown = open === k || sections.length === 1;
-          return (
-            <div key={k} style={{ borderTop: "1px solid var(--line)" }}>
-              {sections.length > 1 && (
-                <button className="group-head" style={{ width: "100%", textAlign: "left", cursor: "pointer" }} aria-expanded={shown} onClick={() => setOpen(shown ? null : k)}>
-                  {shown ? <ChevronDown /> : <ChevronRight />}
-                  {label(k)}
-                  {HELP[k] && shown && <span className="faint" style={{ textTransform: "none", letterSpacing: 0, fontWeight: 400 }}>· {HELP[k]}</span>}
-                </button>
+      <div className="card-body">
+        <div className={sections.length > 1 ? "doc-layout" : ""}>
+          {sections.length > 1 && (
+            <nav className="set-nav sm" aria-label={`${title} sections`}>
+              {(main.length ? main : rest).map(item)}
+              {main.length > 0 && rest.length > 0 && (
+                <>
+                  <div className="set-nav-label">More</div>
+                  {rest.map(item)}
+                </>
               )}
-              {shown && (
-                <div className="card-body">
-                  <Group
-                    value={v}
-                    onChange={(x) => {
-                      if (k === "Basics") setDraft({ ...draft, ...x });
-                      else setDraft({ ...draft, [k]: isObj(draft[k]) ? x : (x[k] ?? null) });
-                    }}
-                  />
+            </nav>
+          )}
+          {current && (
+            <div key={current[0]} className="doc-pane">
+              {sections.length > 1 && (
+                <div className="group-title lg">
+                  {label(current[0])}
+                  {HELP[current[0]] && <span className="faint" style={{ fontSize: 13 }}>{HELP[current[0]]}</span>}
                 </div>
               )}
+              <Group
+                value={current[1]}
+                onChange={(x) => {
+                  const k = current[0];
+                  if (k === "Basics") setDraft({ ...draft, ...x });
+                  else setDraft({ ...draft, [k]: isObj(draft[k]) ? x : (x[k] ?? null) });
+                }}
+              />
             </div>
-          );
-        })}
+          )}
+        </div>
       </div>
     </div>
   );
 }
+
+/** Sections people change most, shown first; everything else is under "More". */
+const FIRST = ["basics", "name", "contact", "phone", "email", "address", "location", "links", "education", "experience", "workauthorization", "work authorization", "skills", "projects", "target", "where", "levels", "boards", "documents"];
 
 /** Everything jev knows about you and the rules its unattended run follows, to read and to change. */
 export function JevInfo() {
@@ -218,7 +251,7 @@ export function JevInfo() {
   return (
     <div ref={top} id="jev-info">
       {data.profile ? (
-        <Doc kind="profile" title="Your details for auto-apply" sub="jev's profile: what it writes into forms and tells employers about you. Saved to data/profile.json in your jev checkout, after jev checks it." value={data.profile} onSaved={reload} />
+        <Doc kind="profile" title="Your details" sub="What jev writes into forms. Saved to your jev checkout after jev checks it." value={data.profile} onSaved={reload} />
       ) : (
         <div className="banner info" style={{ marginTop: 14 }}>
           <CircleAlert />
@@ -226,7 +259,7 @@ export function JevInfo() {
         </div>
       )}
       {data.policy ? (
-        <Doc kind="policy" title="Auto-apply rules" sub="jev's standing policy: what the unattended run may apply to, how many a day, and what it may spend. Saved to data/policy.json." value={data.policy} onSaved={reload} />
+        <Doc kind="policy" title="Rules for applying on its own" sub="What the unattended run may apply to, how many a day, and what it may spend." value={data.policy} onSaved={reload} />
       ) : (
         <div className="banner info" style={{ marginTop: 14 }}>
           <CircleAlert />

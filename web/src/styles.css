@@ -2860,6 +2860,303 @@ tr.row-offer > td {
   text-decoration-color: currentColor;
 }
 
+/* ─── Less per page: sections, tabs, hints, paging ──────────── */
+
+/* Settings: a short menu of sections on the left, one section at a time on the right. */
+.settings-page {
+  max-width: 1120px;
+}
+.set-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+.set-nav {
+  position: sticky;
+  top: 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--h);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s var(--ease), color 0.2s var(--ease);
+}
+.set-nav button:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+.set-nav button.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.set-nav.sm button {
+  height: 34px;
+  font-size: 13.5px;
+}
+.set-nav-label {
+  margin: 12px 12px 4px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.set-main {
+  min-width: 0;
+  animation: lk-fade 0.3s var(--ease) both;
+}
+.set-head {
+  margin: 2px 0 14px;
+}
+@keyframes lk-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (max-width: 860px) {
+  .set-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .set-nav {
+    position: static;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .set-nav button {
+    white-space: nowrap;
+  }
+}
+
+/* A "?" that holds the longer explanation, shown on hover instead of on the page. */
+.hint {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  border: 1px solid var(--line-2);
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: help;
+  flex-shrink: 0;
+}
+.hint:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+/* Page-level tabs sit under the title, above the content. */
+.page-tabs {
+  margin-bottom: 16px;
+}
+.seg button .num {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+/* Lists show a page at a time. */
+.show-more,
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 12px 20px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+}
+.show-more {
+  justify-content: center;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.show-more:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.table-wrap.boxed {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+/* Row actions appear on hover (and on keyboard focus), not on every row at once. */
+.hover-actions .actions {
+  opacity: 0;
+  transition: opacity 0.2s var(--ease);
+}
+.hover-actions:hover .actions,
+.hover-actions:focus-within .actions,
+.hover-actions .actions .on {
+  opacity: 1;
+}
+@media (hover: none) {
+  .hover-actions .actions {
+    opacity: 1;
+  }
+}
+
+/* Pay: one row per company, the rest behind an arrow. */
+.expand svg {
+  transition: transform 0.2s var(--ease);
+}
+.expand-gap {
+  display: inline-block;
+  width: 30px;
+}
+tr.sub-row > td {
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+.clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Email audit, inside Settings. */
+.pill-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 99px;
+  font-size: 13.5px;
+}
+.pill-status svg {
+  width: 15px;
+  height: 15px;
+}
+.pill-status.good {
+  background: var(--good-bg);
+  color: var(--good-text);
+}
+.pill-status.warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.pill-status .link-btn {
+  margin-left: 6px;
+  color: inherit;
+}
+.mini-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.mini-kpi {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+.mini-kpi-value {
+  font-family: var(--display);
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.mini-kpi-label {
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+@media (max-width: 900px) {
+  .mini-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.run-error {
+  color: var(--s-rejected);
+  font-size: 12px;
+}
+
+/* Auto-apply setup: jev and pinned answers beside your details and rules. */
+.setup-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1000px) {
+  .setup-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.doc-layout {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.doc-layout .set-nav {
+  top: 104px;
+}
+.doc-pane {
+  min-width: 0;
+  animation: lk-fade 0.25s var(--ease) both;
+}
+.group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--display);
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.group-title.lg {
+  font-size: 18px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.group-row {
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--sunken);
+}
+@media (max-width: 760px) {
+  .doc-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Today: one small card that leads to Insights. */
+.insight-teaser .card-body {
+  padding-top: 14px;
+}
+.teaser-value {
+  font-family: var(--display);
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.link-arrow.back {
+  margin-bottom: 8px;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+a.palette-item {
+  text-decoration: none;
+  color: inherit;
+}
+
 /* ─── Offers (Settings) ─────────────────────────────────────── */
 
 .offer-path {

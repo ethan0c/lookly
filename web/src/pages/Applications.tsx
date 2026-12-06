@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Briefcase, Download, ExternalLink, GitMerge, Lock, Mail, Plus, Search, Sheet, Star, Trash2, Unlock, Wand2, X } from "../icons";
+import { Briefcase, Download, ExternalLink, GitMerge, Lock, Plus, Search, Sheet, Star, Trash2, Unlock, X } from "../icons";
 import { api, exportBook, useData, type Application, type Employment, type Event, type Stage, type Status } from "../api";
 import { ago, EVENT, fmtDate, Monogram, OPEN, PayValue, Pill, SkelTable, STAGE_LABEL, STAGES, StageTrack, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
 import { domainOf, Gem, gemOfStage, gemOfStatus } from "../art";
@@ -17,13 +17,6 @@ const SORTS: Record<string, { label: string; of: (a: Application) => string | nu
   updated: { label: "Last updated", of: (a) => a.last_event ?? a.updated_at ?? a.applied_at, desc: true },
 };
 const EMPLOYMENT: Employment[] = ["internship", "full_time", "contract", "part_time", "other"];
-
-const SOURCE: Record<Application["source"], { label: string; icon: typeof Mail }> = {
-  email: { label: "Gmail", icon: Mail },
-  jev: { label: "jev", icon: Wand2 },
-  manual: { label: "You", icon: Plus },
-  import: { label: "Import", icon: Download },
-};
 
 export function Applications() {
   const loc = useLocation();
@@ -82,6 +75,13 @@ export function Applications() {
 
   const cycles = useMemo(() => [...new Set((data ?? []).map((a) => a.cycle).filter((c): c is string => !!c))].sort().reverse(), [data]);
   const narrowed = !!data && rows.length !== data.length;
+  // 25 a page; a new filter or search starts again from the first.
+  const PER = 25;
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [q, status, sort, type, cycle, reached, paid]);
+  const pages = Math.max(1, Math.ceil(rows.length / PER));
+  const shown = rows.slice(page * PER, page * PER + PER);
+  const [exporting, setExporting] = useState(false);
   const day = (d: string | null | undefined) => (d ? fmtDate(d) : <span className="faint">—</span>);
 
   const exportAs = async (format: "xlsx" | "sheets") => {
@@ -107,20 +107,28 @@ export function Applications() {
           <h1 className="page-title">
             Applications <span className="count num">{data ? rows.length : ""}</span>
           </h1>
-          <div className="page-sub">Filter by how far each one got, sort by pay. Click one to see its emails and change anything.</div>
+          <div className="page-sub">Click one to see its emails and change anything.</div>
         </div>
         <div className="page-actions">
-          <button className="btn" disabled={busy} onClick={() => exportAs("xlsx")} title={narrowed ? `Exports the ${rows.length} applications shown` : "Exports every application"}>
-            <Download />
-            Excel{narrowed ? ` (${rows.length})` : ""}
-          </button>
-          <button className="btn" disabled={busy} onClick={() => exportAs("sheets")} title="Creates a spreadsheet in the Google Drive connected in Settings">
-            <Sheet />
-            Google Sheets{narrowed ? ` (${rows.length})` : ""}
-          </button>
-          <a className="btn ghost" href="/api/export.csv" download="lookly-applications.csv">
-            CSV
-          </a>
+          <div className="palette">
+            <button className="btn" disabled={busy} aria-haspopup="menu" aria-expanded={exporting} onClick={() => setExporting(!exporting)} title={narrowed ? `Exports the ${rows.length} applications shown` : "Exports every application"}>
+              <Download />
+              Export{narrowed ? ` ${rows.length}` : ""}
+            </button>
+            {exporting && (
+              <div className="palette-menu" role="menu" onMouseLeave={() => setExporting(false)}>
+                <button role="menuitem" className="palette-item" onClick={() => (setExporting(false), void exportAs("xlsx"))}>
+                  <Download size={15} /> Excel workbook
+                </button>
+                <button role="menuitem" className="palette-item" onClick={() => (setExporting(false), void exportAs("sheets"))}>
+                  <Sheet size={15} /> Google Sheet
+                </button>
+                <a role="menuitem" className="palette-item" href="/api/export.csv" download="lookly-applications.csv" onClick={() => setExporting(false)}>
+                  <Download size={15} /> CSV
+                </a>
+              </div>
+            )}
+          </div>
           <button className="btn primary" onClick={() => setOpen("new")}>
             <Plus />
             Add application
@@ -206,7 +214,6 @@ export function Applications() {
                   Company
                 </SortTh>
                 <th>Role</th>
-                <th>Type</th>
                 <th>Status</th>
                 <SortTh k="stage" sort={sort} setSort={setSort}>
                   Furthest stage
@@ -214,25 +221,20 @@ export function Applications() {
                 <SortTh k="recent" sort={sort} setSort={setSort}>
                   Applied
                 </SortTh>
-                <th>Assessment</th>
                 <SortTh k="upcoming" sort={sort} setSort={setSort}>
-                  Interview
+                  Latest news
                 </SortTh>
-                <th>Rejected</th>
                 <SortTh k="pay" sort={sort} setSort={setSort}>
-                  Historical pay
+                  Pay
                 </SortTh>
-                <th>Recruiter</th>
                 <SortTh k="updated" sort={sort} setSort={setSort}>
                   Updated
                 </SortTh>
-                <th>Source</th>
               </tr>
             </thead>
             <tbody>
-              {!data && <SkelTable rows={10} cols={[120, 170, 64, 76, 110, 70, 60, 60, 54, 64, 90, 56, 52]} />}
-              {rows.map((a) => {
-                const src = SOURCE[a.source];
+              {!data && <SkelTable rows={10} cols={[130, 220, 80, 110, 64, 110, 70, 56]} />}
+              {shown.map((a) => {
                 return (
                   <tr key={a.id} className={open === a.id ? "sel" : ""} onClick={() => setOpen(a.id)}>
                     <td>
@@ -246,14 +248,11 @@ export function Applications() {
                       <div className="cell-role" title={a.role}>
                         {a.role}
                       </div>
-                      {(a.job_id || a.location) && (
-                        <div className="faint num" style={{ fontSize: 11.5 }}>
-                          {[a.job_id, a.location].filter(Boolean).join(" · ")}
+                      {(a.kind || a.location) && (
+                        <div className="faint" style={{ fontSize: 11.5 }}>
+                          {[a.kind ? TYPE_LABEL[a.kind] : null, a.location].filter(Boolean).join(" · ")}
                         </div>
                       )}
-                    </td>
-                    <td className="muted" style={{ fontSize: 12.5 }}>
-                      {a.kind ? TYPE_LABEL[a.kind] : <span className="faint">—</span>}
                     </td>
                     <td>
                       <span className="row" style={{ gap: 6 }}>
@@ -268,30 +267,14 @@ export function Applications() {
                       </span>
                     </td>
                     <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.applied_at)}</td>
-                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.assessment_at)}</td>
-                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.interview_at)}</td>
-                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.rejection_at)}</td>
+                    <td className="muted" style={{ fontSize: 12.5 }}>
+                      <Latest a={a} />
+                    </td>
                     <td className="num" style={{ fontSize: 12.5 }}>
                       <PayValue pay={a.pay} />
                     </td>
-                    <td className="muted" style={{ fontSize: 12.5 }}>
-                      {a.recruiter_name ?? a.recruiter_email ?? <span className="faint">—</span>}
-                    </td>
-                    <td className="muted" style={{ fontSize: 12.5 }}>
+                    <td className="muted" style={{ fontSize: 12.5, whiteSpace: "nowrap" }}>
                       {ago(a.last_event ?? a.updated_at ?? a.applied_at)}
-                    </td>
-                    <td>
-                      {a.last_gmail ? (
-                        <a className="tag" href={`https://mail.google.com/mail/u/0/#all/${a.last_gmail}`} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
-                          <Mail />
-                          Email
-                        </a>
-                      ) : (
-                        <span className="tag">
-                          <src.icon />
-                          {src.label}
-                        </span>
-                      )}
                     </td>
                   </tr>
                 );
@@ -299,10 +282,41 @@ export function Applications() {
             </tbody>
           </table>
         )}
+        {data && rows.length > PER && (
+          <div className="pager">
+            <span className="faint num">
+              {page * PER + 1}–{Math.min(rows.length, page * PER + PER)} of {rows.length}
+            </span>
+            <div className="row" style={{ gap: 4 }}>
+              <button className="btn sm" disabled={page === 0} onClick={() => setPage(page - 1)}>
+                Previous
+              </button>
+              <button className="btn sm" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {open !== null && <Drawer key={open} id={open} all={data ?? []} onClose={close} onSaved={() => void reload()} />}
     </div>
+  );
+}
+
+/** The newest thing that happened, in one cell: an interview, an assessment or a rejection, with its date. */
+function Latest({ a }: { a: Application }) {
+  const news = [
+    a.rejection_at && { at: a.rejection_at, text: "Rejected" },
+    a.interview_at && { at: a.interview_at, text: "Interview" },
+    a.assessment_at && { at: a.assessment_at, text: "Assessment" },
+  ].filter(Boolean) as { at: string; text: string }[];
+  const n = news.sort((x, y) => y.at.localeCompare(x.at))[0];
+  if (!n) return <span className="faint">—</span>;
+  return (
+    <span style={{ whiteSpace: "nowrap" }}>
+      {n.text} <span className="faint num">{fmtDate(n.at)}</span>
+    </span>
   );
 }
 
