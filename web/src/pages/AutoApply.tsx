@@ -374,9 +374,13 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
       () => api<Task>(`/api/jev/amend/${job.id}`, { method: "POST", body: { edits: changed.map((s) => ({ selector: s, value: edits[s]! })) } }),
       (t) => {
         if (t.state === "done") {
-          setConfirmed((c) => new Set([...c, ...changed]));
+          const res = t.result as { failed?: { selector: string; why: string }[] } | null;
+          // jev reads each value back from the page. One the page did not keep is said, not passed over.
+          const lost = (res?.failed ?? []).filter((x) => changed.includes(x.selector));
+          setConfirmed((c) => new Set([...c, ...changed.filter((s) => !lost.some((x) => x.selector === s))]));
           setEdits({});
-          toast("Written and read back from the form");
+          if (lost.length) toast(`${lost.length} of your ${changed.length} change${changed.length === 1 ? "" : "s"} did not stay on the form: ${lost[0]!.why}`, true);
+          else toast("Written and read back from the form");
         }
         void r.reload();
         onChanged();
@@ -633,7 +637,7 @@ function FieldRow({ f, value, changed, mustConfirm, confirmed, onChange, onConfi
               Not checked
             </button>
           </div>
-        ) : f.kind === "textarea" || value.length > 80 ? (
+        ) : f.kind === "textarea" || currentValue(f).length > 80 ? (
           <textarea id={id} className="textarea" value={value} maxLength={f.maxLength ?? undefined} onChange={(e) => onChange(e.target.value)} />
         ) : (
           <input id={id} className="input" value={value} maxLength={f.maxLength ?? undefined} onChange={(e) => onChange(e.target.value)} />

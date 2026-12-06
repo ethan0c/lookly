@@ -347,7 +347,7 @@ export const Edit = z.object({ selector: z.string().min(1), value: z.string() })
 
 /** Writes the person's answers through jev. Each value is checked against the field's own options first. */
 export async function amend(jobId: string, edits: z.infer<typeof Edit>[]): Promise<Task> {
-  if (!jevState().amend) throw new Error("This jev checkout has no amend command. Update jev-job-search to the branch with it (claude/review-amend).");
+  if (!jevState().amend) throw new Error("This jev checkout has no amend command (src/browser/amend.ts). Update jev-job-search to a version that has it.");
   const r = await review(safeId(jobId));
   const values = edits.map((e) => {
     const f = r.fields.find((x) => x.selector === e.selector);
