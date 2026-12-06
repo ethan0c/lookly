@@ -126,8 +126,8 @@ export type Stats = {
   recent: { kind: string; at: string; subject: string | null; company: string; role: string; application_id: number }[];
   pendingInbox: number;
 };
-export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; ready: boolean | null; postedAt: string | null };
-export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; blocked: string | null; ready: boolean | null; postedAt: string | null };
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
 export type Flag = "sensitive" | "mismatch" | "unsure" | "failed" | "empty" | "open" | "edited";
 export type ReviewField = {
   selector: string;

@@ -54,7 +54,7 @@ const Entry = z
   })
   .passthrough();
 
-export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; ready: boolean | null; postedAt: string | null };
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null };
 
 export function queue(): QueueJob[] {
   const file = path.join(root, "data", "queue.json");
@@ -66,16 +66,24 @@ export function queue(): QueueJob[] {
     if (!p.success) continue;
     const x = p.data;
     const report = path.join(runs(), `${x.job.id}.report.json`);
-    const prepared = existsSync(report) && existsSync(path.join(runs(), `${x.job.id}.plan.json`));
+    let prepared = existsSync(report) && existsSync(path.join(runs(), `${x.job.id}.plan.json`));
     let ready: boolean | null = null;
+    let blocked: string | null = null;
     if (prepared) {
       try {
-        ready = !!(JSON.parse(readFileSync(report, "utf8")) as { ready?: boolean }).ready;
+        const r = JSON.parse(readFileSync(report, "utf8")) as { ready?: boolean; state?: string; reason?: string | null };
+        ready = !!r.ready;
+        // A fill that never reached a form left a report with nothing in it: there is nothing to review.
+        if (r.state === "blocked") {
+          blocked = r.reason || "jev could not open the form";
+          prepared = false;
+          ready = null;
+        }
       } catch {
         ready = null;
       }
     }
-    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, prepared, ready, postedAt: x.job.postedAt });
+    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, prepared, blocked, ready, postedAt: x.job.postedAt });
   }
   return out;
 }
@@ -279,7 +287,7 @@ export async function setBrowserHidden(on: boolean): Promise<{ hidden: boolean }
 
 /* ── running jev ────────────────────────────────────────────────── */
 
-export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
 const tasks = new Map<string, Task>();
 let busy: string | null = null;
 
@@ -300,7 +308,7 @@ function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: nu
     tasks.delete(t.id);
     throw new Error(`jev's dependencies are not installed. Run npm install in ${st.path}.`);
   }
-  void (step === "close" ? Promise.resolve() : ensureHiddenBrowser())
+  void (step === "close" || step === "skip" ? Promise.resolve() : ensureHiddenBrowser())
     .catch((err: unknown) => void (t.output += `Could not start the hidden browser: ${err instanceof Error ? err.message : String(err)}\n`))
     .then(() => start(t, tsx, st.path, args, timeoutMs, after));
   return t;
@@ -393,6 +401,11 @@ export async function send(jobId: string, confirmed: string[]): Promise<Task> {
     await addEvent(id, { kind: "applied", at, detail: "sent through jev after your review" });
     return { applied: true, applicationId: id };
   });
+}
+
+/** Takes a job out of jev's queue through jev's own `mark`: a posting that closed, or one the person does not want. */
+export function skip(jobId: string, reason: string): Task {
+  return runJev(safeId(jobId), "skip", ["mark", jobId, "--status", "skipped", "--reason", reason.slice(0, 200)], 30_000);
 }
 
 export function closeTab(jobId: string): Task {

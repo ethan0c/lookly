@@ -246,7 +246,7 @@ function TaskLog({ task }: { task: Task }) {
   useEffect(() => {
     if (task.state === "failed") setOpen(true);
   }, [task.state]);
-  const label = { prepare: "Filling the form", amend: "Writing your answers", send: "Sending", close: "Closing the tab" }[task.step];
+  const label = { prepare: "Filling the form", amend: "Writing your answers", send: "Sending", close: "Closing the tab", skip: "Removing it from the queue" }[task.step];
   return (
     <div className={`banner ${task.state === "failed" ? "bad" : task.state === "done" ? "good" : "info"}`} style={{ flexDirection: "column", gap: 8 }}>
       <div className="row" style={{ width: "100%" }}>
@@ -295,6 +295,29 @@ function Prepare({ job, busy, onDone }: { job: QueueJob; busy: boolean; onDone: 
           </div>
         )}
         {job.statusReason && <div className="banner">{job.statusReason}</div>}
+        {job.blocked && job.status !== "skipped" && (
+          <div className="banner warn">
+            <CircleAlert />
+            <div className="grow">
+              {/closed/i.test(job.blocked) ? (
+                <>
+                  <b>This posting has closed.</b> The employer took it down, so there is no form to fill or send.
+                </>
+              ) : (
+                <>
+                  <b>jev could not fill this form.</b> {job.blocked}
+                </>
+              )}
+            </div>
+            <button
+              className="btn sm"
+              disabled={busy || task?.state === "running"}
+              onClick={() => run(() => api<Task>(`/api/jev/skip/${job.id}`, { method: "POST", body: { reason: /closed/i.test(job.blocked ?? "") ? "the posting has closed" : "removed by you in Lookly" } }), onDone)}
+            >
+              <X /> Remove from queue
+            </button>
+          </div>
+        )}
         {task && <TaskLog task={task} />}
         <div className="row">
           <button className="btn primary lg" disabled={busy || task?.state === "running"} onClick={() => run(() => api<Task>(`/api/jev/prepare/${job.id}`, { method: "POST" }), onDone)}>
