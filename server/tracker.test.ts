@@ -80,6 +80,7 @@ test("Gmail sync reads only mail from June 15, 2026 in New York onward", async (
   const floor = Date.parse("2026-06-15T04:00:00.000Z");
   assert.equal(SYNC.earliestMailAt, floor);
   assert.ok(syncQuery(new Date(floor)).startsWith(`after:${floor / 1000} `));
+  assert.match(syncQuery(new Date(floor)), /-from:reddit\.com -from:redditmail\.com/);
   let query = "";
   const mail: MailClient = {
     email: "owner@example.com",

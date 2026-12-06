@@ -38,6 +38,7 @@ export function kindOf(subject: string, snippet: string): Kind | "unclear" | nul
 /** Mail that talks about jobs without being about an application of the person's. */
 const NOISE_SENDERS = /jobalerts|jobs-noreply@linkedin|messages-noreply@linkedin|@indeed\.com$|@(?:e\.)?glassdoor|joinhandshake\.com$|@ziprecruiter|@simplify\.jobs$|@wellfound|@hired\.com|newsletter|@substack|@medium\.com/i;
 const NOISE_SUBJECTS = /new jobs? (?:for you|match|alert)|jobs? (?:you may|you might) (?:like|be interested)|recommended jobs|job alert|is hiring|\bhiring now\b|webinar|newsletter|career fair|info session|\bevent\b.*\bregist|your (?:weekly|daily) digest|people viewed your profile/i;
+const REDDIT_MAIL = /@(?:[a-z0-9-]+\.)*(?:reddit\.com|redditmail\.com)$/i;
 
 const norm = (s: string) => s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 const SUFFIX = /\b(inc|llc|ltd|corp|corporation|co|company|gmbh|ulc|plc|technologies|technology|group|holdings)\b/g;
@@ -156,6 +157,7 @@ export type Decision =
  * person in the inbox, with the best guess filled in. A guess is never written as fact.
  */
 export function decide(m: Mail, apps: Known[]): Decision {
+  if (REDDIT_MAIL.test(m.from)) return { action: "ignore", reason: "a Reddit post or notification" };
   const kind = kindOf(m.subject, m.snippet);
   if (NOISE_SUBJECTS.test(m.subject) || (NOISE_SENDERS.test(m.from) && kind === null))
     return { action: "ignore", reason: "a job alert or newsletter" };

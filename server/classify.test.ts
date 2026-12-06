@@ -67,6 +67,13 @@ test("job alerts are ignored", () => {
   assert.equal(decide(mail({ from: "jobalerts-noreply@linkedin.com", subject: "30 new jobs for you", snippet: "apply now" }), []).action, "ignore");
 });
 
+test("Reddit posts are ignored even when they quote an application receipt", () => {
+  for (const from of ["noreply@redditmail.com", "notifications@reddit.com"]) {
+    const d = decide(mail({ from, fromName: "Reddit", subject: "r/jobs: Thank you for applying to Acme", snippet: "We received your application for the Software Engineer Intern role." }), []);
+    assert.equal(d.action, "ignore");
+  }
+});
+
 test("an Indeed application receipt is not discarded as a job alert", () => {
   const d = decide(mail({
     from: "messages-noreply@indeed.com",

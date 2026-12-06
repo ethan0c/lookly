@@ -17,7 +17,7 @@ const TERMS = ["application", "applying", "applied", "interview", "assessment", 
 /** The mailbox search. Nothing about the person is in it. */
 export function syncQuery(since: Date): string {
   // Gmail interprets date strings at midnight Pacific time. Epoch seconds preserve the exact cutoff.
-  return `after:${Math.floor(since.getTime() / 1000)} -category:promotions -category:social -in:chats (${TERMS.join(" OR ")})`;
+  return `after:${Math.floor(since.getTime() / 1000)} -category:promotions -category:social -in:chats -from:reddit.com -from:redditmail.com (${TERMS.join(" OR ")})`;
 }
 
 export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; more: boolean };
