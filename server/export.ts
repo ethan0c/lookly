@@ -128,7 +128,7 @@ export async function workbook(ids?: number[]): Promise<Sheet[]> {
 
 /* ── .xlsx ─────────────────────────────────────────────────── */
 
-const xml = (s: string) => s.replace(/[^\x09\x0A\x0D\x20-퟿-�]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const xml = (s: string) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function cellXml(v: Cell, ref: string, style: number): string {
   const s = style ? ` s="${style}"` : "";

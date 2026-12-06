@@ -474,7 +474,7 @@ export async function deleteData(what: "email" | "all"): Promise<void> {
   await tx(async (d) => {
     if (what === "all") {
       for (const t of ["events", "inbox", "applications", "compensation", "sync_runs", "oauth_states"]) await d.query(`DELETE FROM ${t}`);
-      await d.query("DELETE FROM settings WHERE key NOT IN ('gmail', 'sheets')");
+      await d.query("DELETE FROM settings WHERE key NOT LIKE 'lock:%'");
       return;
     }
     await d.query("DELETE FROM inbox");

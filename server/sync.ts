@@ -96,7 +96,7 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     for (const pass of PASSES.filter((p) => mode === "sync" || VERIFY.includes(p.key))) {
       const hit = await mail.search(syncQuery(since, pass, until), SYNC.maxMessages, skip);
       for (const id of hit.ids) {
-        pool.add(id);
+        if (!seen.has(id)) pool.add(id);
         skip.add(id);
       }
       passes.push({ key: pass.key, label: pass.label, hits: hit.ids.length, complete: !hit.more });
