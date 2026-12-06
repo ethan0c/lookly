@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Briefcase, Download, ExternalLink, GitMerge, Lock, Mail, Plus, Search, Sheet, Star, Trash2, Unlock, Wand2, X } from "../icons";
 import { api, exportBook, useData, type Application, type Employment, type Event, type Stage, type Status } from "../api";
-import { ago, EVENT, fmtDate, fmtPay, Monogram, OPEN, Pill, SkelTable, STAGE_LABEL, STAGES, StageTrack, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
+import { ago, EVENT, fmtDate, Monogram, OPEN, PayValue, Pill, SkelTable, STAGE_LABEL, STAGES, StageTrack, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
 import { domainOf, Gem, gemOfStage, gemOfStatus } from "../art";
 
 /** Each way to order the table: the value compared, and whether larger comes first. Rows without the value go last. */
@@ -271,18 +271,8 @@ export function Applications() {
                     <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.assessment_at)}</td>
                     <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.interview_at)}</td>
                     <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.rejection_at)}</td>
-                    <td className="num" style={{ fontSize: 12.5 }} title={a.pay ? `Historical estimate${a.pay.year ? ` for ${a.pay.year}` : ""}, from ${a.pay.source_name ?? "the source on file"}. Not an offer to you.` : "No verified figure on file"}>
-                      {a.pay ? (
-                        a.pay.source_url ? (
-                          <a href={a.pay.source_url} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()} style={{ textDecoration: "underline", textUnderlineOffset: 3 }}>
-                            {fmtPay(a.pay)}
-                          </a>
-                        ) : (
-                          fmtPay(a.pay)
-                        )
-                      ) : (
-                        <span className="faint">Not available</span>
-                      )}
+                    <td className="num" style={{ fontSize: 12.5 }}>
+                      <PayValue pay={a.pay} />
                     </td>
                     <td className="muted" style={{ fontSize: 12.5 }}>
                       {a.recruiter_name ?? a.recruiter_email ?? <span className="faint">—</span>}
@@ -520,7 +510,7 @@ function Drawer({ id, all, onClose, onSaved }: { id: number | "new"; all: Applic
             {form.status !== app?.status && id !== "new" && <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>Changing the status by hand locks it: later emails are still added to the timeline but no longer move the status.</div>}
             {app && (
               <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>
-                What you type here stays: later emails only fill fields that are still empty. Historical pay for this role: <b>{fmtPay(all.find((a) => a.id === app.id)?.pay)}</b> (an estimate, not an offer).
+                What you type here stays: later emails only fill fields that are still empty. Pay for this role: <b><PayValue pay={all.find((a) => a.id === app.id)?.pay} /></b> (an estimate, not an offer, unless you entered it).
               </div>
             )}
           </div>

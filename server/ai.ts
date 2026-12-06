@@ -140,6 +140,7 @@ export async function extract(m: Mail): Promise<Extraction> {
 
 const Figure = z.object({
   found: z.boolean().describe("false when the notes give no figure with a source link"),
+  same_kind: z.boolean().describe("true only when the figure is pay for the kind of work asked about: intern pay for an internship, a full-time salary for a full-time role. false for a full-time salary found while looking for intern pay, or the reverse"),
   role: z.string().nullable(),
   level: z.string().nullable().describe("Experience level the figure is for: intern, new grad, L3 and so on"),
   hourly: z.number().nullable().describe("Hourly pay, for internships and contract roles, only as the notes state it"),
@@ -157,7 +158,7 @@ const Figure = z.object({
   note: z.string().nullable(),
 });
 
-export type Researched = Omit<z.infer<typeof Figure>, "found" | "monthly">;
+export type Researched = Omit<z.infer<typeof Figure>, "found" | "monthly" | "same_kind">;
 
 const LABEL: Record<Employment, string> = { internship: "internship (hourly pay)", full_time: "full-time (annual base, stock, bonus and total)", contract: "contract (hourly pay)", part_time: "part-time (hourly pay)", other: "" };
 
@@ -256,6 +257,9 @@ async function figureFrom(company: string, role: string | null, type: Employment
  */
 export function checked(f: z.infer<typeof Figure> | null | undefined, type: Employment, notes: string, seen: Set<string>): Researched | null {
   if (!f || !f.found || !f.source_url) return null;
+  // A full-time salary is not intern pay, however it is converted: "no figure" is the honest answer.
+  if (!f.same_kind) return null;
+  if (type !== "full_time" && /\b(full[- ]time|not (?:an? )?intern|new grad)/i.test(`${f.level ?? ""} ${f.role ?? ""}`)) return null;
   // A link the search never returned is not a source.
   const host = (u: string) => {
     try {
@@ -284,6 +288,6 @@ export function checked(f: z.infer<typeof Figure> | null | undefined, type: Empl
   if (fig.base !== null && (fig.base < 20_000 || fig.base > 1_500_000)) fig.base = null;
   if (fig.total !== null && (fig.total < 20_000 || fig.total > 5_000_000 || (fig.base !== null && fig.total < fig.base))) fig.total = null;
   if (type === "full_time" ? fig.base === null && fig.total === null : fig.hourly === null) return null;
-  const { found: _found, monthly: _monthly, ...rest } = { ...fig, note: notes2.join(" ") || null };
+  const { found: _found, monthly: _monthly, same_kind: _same, ...rest } = { ...fig, note: notes2.join(" ") || null };
   return { ...rest, currency: /^[A-Z]{3}$/.test(rest.currency) ? rest.currency : "USD", year: rest.year && rest.year > 2000 && rest.year < 2100 ? Math.round(rest.year) : null };
 }

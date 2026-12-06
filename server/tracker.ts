@@ -3,6 +3,7 @@
  */
 import { getSetting, one, q, setSetting, tx, OPEN, STAGES, STATUSES, type Application, type Compensation, type Db, type Employment, type Event, type EventKind, type InboxItem, type Stage, type Status } from "./db.js";
 import { companyKey, canonicalCompany, placeKey, roleKey, type Extraction, type Kind, type Known } from "./classify.js";
+import { projectPay, targetYear, type Projection } from "./pay.js";
 
 const STATUS_OF: Partial<Record<EventKind, Status>> = {
   action: "action",
@@ -61,7 +62,8 @@ export function standing(events: Pick<Event, "kind" | "at">[]): { status: Status
   return { status, stage };
 }
 
-export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string };
+/** Pay on file for an application. With `projected`, `amount` is the projection and `projected.from` the figure it came from. */
+export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string; origin?: string | null; projected?: Projection | null };
 export type Listed = Application & {
   last_event: string | null;
   events: number;
@@ -102,15 +104,26 @@ const CONF = { high: 3, medium: 2, low: 1 } as Record<string, number>;
 function payFor(a: Application, kind: Employment | null, comp: Compensation[]): Pay | null {
   const key = companyKey(canonicalCompany(a.company));
   const want = kind ?? "full_time";
-  const rows = comp.filter((c) => c.company_key === key && c.employment_type === want).sort((x, y) => (y.year ?? 0) - (x.year ?? 0) || (CONF[y.confidence] ?? 0) - (CONF[x.confidence] ?? 0));
+  // What the person entered comes first (their own offer beats any listing), then the newest, then the best sourced.
+  const mine = (c: Compensation) => (c.origin === "manual" ? 1 : 0);
+  const rows = comp.filter((c) => c.company_key === key && c.employment_type === want).sort((x, y) => mine(y) - mine(x) || (y.year ?? 0) - (x.year ?? 0) || (CONF[y.confidence] ?? 0) - (CONF[x.confidence] ?? 0));
+  // The summer this application is for: the end of its recruiting cycle, or the coming one.
+  const cycle = cycleOf(a.applied_at);
+  const target = cycle ? Number(cycle.slice(0, 4)) + 1 : targetYear();
   const c = rows[0];
   if (c) {
     const yearly = c.total ?? c.base;
     const amount = want === "full_time" ? yearly : (c.hourly ?? yearly);
-    if (amount) return { amount, unit: want !== "full_time" && c.hourly ? "hour" : "year", currency: c.currency, year: c.year, source_url: c.source_url, source_name: c.source_name, confidence: c.confidence };
+    if (amount) {
+      const pay: Pay = { amount, unit: want !== "full_time" && c.hourly ? "hour" : "year", currency: c.currency, year: c.year, source_url: c.source_url, source_name: c.source_name, confidence: c.confidence, origin: c.origin };
+      return { ...pay, ...(projectPay({ ...pay, origin: c.origin }, target) ?? {}) };
+    }
   }
   // The imported tracker carries a historical hourly figure for internships.
-  if (a.pay_hourly && want === "internship") return { amount: a.pay_hourly, unit: "hour", currency: "USD", year: null, source_url: null, source_name: "your imported tracker", confidence: "low" };
+  if (a.pay_hourly && want === "internship") {
+    const pay: Pay = { amount: a.pay_hourly, unit: "hour", currency: "USD", year: null, source_url: null, source_name: "your imported tracker", confidence: "low" };
+    return { ...pay, ...(projectPay(pay, target) ?? {}) };
+  }
   return null;
 }
 

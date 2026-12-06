@@ -40,6 +40,41 @@ export function fmtPay(p: Pay | null | undefined): string {
   const n = p.unit === "year" && p.amount >= 1000 ? `${Math.round(p.amount / 1000)}k` : String(Math.round(p.amount * 100) / 100);
   return `${p.currency === "USD" ? "$" : `${p.currency} `}${n}${p.unit === "hour" ? "/hr" : "/yr"}`;
 }
+/**
+ * A pay figure as it should read. A projection (the figure on file was old, undated or thin) is
+ * written in the accent colour with "≈" and "projected", and says why on hover; a figure the person
+ * entered is marked as theirs.
+ */
+export function PayValue({ pay, link = true }: { pay: Pay | null | undefined; link?: boolean }) {
+  if (!pay) return <span className="faint">Not available</span>;
+  const text = fmtPay(pay);
+  const from = pay.projected && pay.projected.from !== pay.amount ? ` (${fmtPay({ ...pay, amount: pay.projected.from })} on file${pay.year ? ` from ${pay.year}` : ""})` : "";
+  const title = pay.projected
+    ? `Projected for ${pay.projected.year}${from}. ${pay.projected.why} From ${pay.source_name ?? "the source on file"}. An estimate, not an offer.`
+    : pay.origin === "manual"
+      ? `Entered by you${pay.year ? ` for ${pay.year}` : ""}.`
+      : `Historical pay${pay.year ? ` for ${pay.year}` : ""}, from ${pay.source_name ?? "the source on file"}. Not an offer to you.`;
+  const body = pay.projected ? (
+    <span className="pay-projected">
+      ≈ {text}
+      <span className="pay-tag">projected</span>
+    </span>
+  ) : (
+    <span>{text}</span>
+  );
+  return (
+    <span title={title}>
+      {link && pay.source_url ? (
+        <a href={pay.source_url} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()} className="pay-link">
+          {body}
+        </a>
+      ) : (
+        body
+      )}
+    </span>
+  );
+}
+
 export const pct = (n: number) => `${n > 0 && n < 0.1 ? (n * 100).toFixed(1) : Math.round(n * 100)}%`;
 
 export const EVENT: Record<string, { label: string; icon: Icon; color: string }> = {

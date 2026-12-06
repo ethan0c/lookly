@@ -4,7 +4,10 @@ export type Status = "applied" | "review" | "action" | "assessment" | "assessmen
 export type Stage = "application" | "assessment" | "interview" | "final" | "offer";
 export type Kind = "confirmation" | "action" | "assessment" | "assessment_reminder" | "assessment_done" | "assessment_expired" | "recruiter" | "interview" | "interview_scheduled" | "interview_rescheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejection" | "closed" | "withdrawal";
 export type Employment = "internship" | "full_time" | "contract" | "part_time" | "other";
-export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string };
+/** Why a figure is shown as projected: it was old, undated or thinly sourced. `from` is the figure on file. */
+export type Projection = { from: number; year: number; why: string };
+/** Pay on file. With `projected`, `amount` is the projection for the coming summer. */
+export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string; origin?: string | null; projected?: Projection | null };
 
 export type Application = {
   id: number;
@@ -49,8 +52,8 @@ export type InboxItem = { gmail_id: string; sender: string; sender_name: string;
 export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null; mode?: string; ai?: number; found?: number; ignored?: number; failures?: number; passes?: { key: string; label: string; hits: number; complete: boolean }[] };
 export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean; cancelled?: boolean };
 export type News = { id: number; kind: string; at: string; company: string; role: string; application_id: number };
-export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null };
-export type CompData = { rows: Compensation[]; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean };
+export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null; projected: (Projection & { amount: number }) | null };
+export type CompData = { rows: Compensation[]; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean; target?: number };
 export type Audit = {
   range: { from: string | null; to: string | null };
   ai: boolean;

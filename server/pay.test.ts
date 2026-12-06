@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { checked, stated } from "./ai.js";
 
 const fig = (over: Record<string, unknown>) =>
-  ({ found: true, role: "Software Engineer Intern", level: "Intern", hourly: null, monthly: null, base: null, stock: null, bonus: null, total: null, currency: "USD", location: "New York", year: 2026, source_url: "https://www.levels.fyi/internships/Ramp/", source_name: "Levels.fyi", confidence: "medium", note: null, ...over }) as Parameters<typeof checked>[0];
+  ({ found: true, same_kind: true, role: "Software Engineer Intern", level: "Intern", hourly: null, monthly: null, base: null, stock: null, bonus: null, total: null, currency: "USD", location: "New York", year: 2026, source_url: "https://www.levels.fyi/internships/Ramp/", source_name: "Levels.fyi", confidence: "medium", note: null, ...over }) as Parameters<typeof checked>[0];
 const seen = new Set(["https://www.levels.fyi/internships/Ramp/", "https://jobs.example.com/posting/1"]);
 
 test("a number counts only when the notes write it", () => {
@@ -37,4 +37,25 @@ test("a source the search never returned, or a number out of range, is not a fig
   assert.equal(checked(fig({ hourly: 9500 }), "internship", "$9,500 per month", seen), null);
   const ft = checked(fig({ base: 150000, total: 120000 }), "full_time", "base $150,000, total $120,000", seen)!;
   assert.deepEqual([ft.base, ft.total], [150000, null]);
+});
+
+test("a full-time salary found while looking for intern pay is not intern pay", () => {
+  const notes = "Full-Stack Software Engineers at Clark Associates: median total $86,000 a year.";
+  assert.equal(checked(fig({ same_kind: false, total: 86000, level: "full-time (not intern)" }), "internship", notes, seen), null);
+  assert.equal(checked(fig({ total: 86000, level: "full-time (not intern)" }), "internship", notes, seen), null);
+});
+
+test("old, undated or weak figures are projected; current ones and the person's own are not", async () => {
+  const { projectPay, targetYear } = await import("./pay.js");
+  assert.equal(targetYear(new Date("2026-12-06")), 2027);
+  assert.equal(targetYear(new Date("2026-03-01")), 2026);
+  const old = projectPay({ amount: 50, unit: "hour", year: 2024, confidence: "medium" }, 2027)!;
+  assert.equal(old.amount, 56);
+  assert.equal(old.projected.from, 50);
+  assert.match(old.projected.why, /2024/);
+  assert.equal(projectPay({ amount: 120000, unit: "year", year: 2023, confidence: "high" }, 2027)!.amount, 140000);
+  assert.equal(projectPay({ amount: 60, unit: "hour", year: 2026, confidence: "medium" }, 2027), null);
+  assert.ok(projectPay({ amount: 60, unit: "hour", year: null, confidence: "medium" }, 2027)?.projected);
+  assert.ok(projectPay({ amount: 60, unit: "hour", year: 2027, confidence: "low" }, 2027)?.projected);
+  assert.equal(projectPay({ amount: 28, unit: "hour", year: null, confidence: "high", origin: "manual" }, 2027), null);
 });

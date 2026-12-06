@@ -5,6 +5,24 @@ import { fmtDate, SkelTable, TYPE_LABEL, useToast } from "../ui";
 
 const usd = (n: number | null, c = "USD") => (n === null ? <span className="faint">—</span> : `${c === "USD" ? "$" : `${c} `}${Math.round(n * 100) / 100 >= 1000 ? Math.round(n).toLocaleString() : Math.round(n * 100) / 100}`);
 const TYPES: Employment[] = ["internship", "full_time", "contract"];
+
+/**
+ * The headline figure of a row. When it is old, undated or thinly sourced, the projection for the
+ * coming summer is shown in the accent colour, with the figure on file beneath it.
+ */
+function Headline({ c, value }: { c: Compensation; value: number | null }) {
+  const p = c.projected;
+  if (!p || value === null) return <b>{usd(value, c.currency)}</b>;
+  return (
+    <span className="stack" style={{ gap: 2, alignItems: "flex-end" }} title={`Projected for ${p.year}. ${p.why}`}>
+      <span className="pay-projected">
+        ≈ {usd(p.amount, c.currency)}
+        <span className="pay-tag">projected {p.year}</span>
+      </span>
+      {p.amount !== value && <span className="faint" style={{ fontSize: 11.5 }}>{usd(value, c.currency)} on file</span>}
+    </span>
+  );
+}
 const BLANK = { company: "", role: "", employment_type: "internship" as Employment, hourly: "", base: "", stock: "", bonus: "", total: "", year: "", location: "", source_url: "", source_name: "", confidence: "medium" };
 
 /**
@@ -217,12 +235,12 @@ export function PayPage() {
                           <td className="num">{usd(c.stock, c.currency)}</td>
                           <td className="num">{usd(c.bonus, c.currency)}</td>
                           <td className="num">
-                            <b>{usd(c.total, c.currency)}</b>
+                            <Headline c={c} value={c.total ?? c.base} />
                           </td>
                         </>
                       ) : (
                         <td className="num">
-                          <b>{usd(c.hourly, c.currency)}</b>
+                          <Headline c={c} value={c.hourly} />
                         </td>
                       )}
                       <td className="num muted">{c.year ?? <span className="faint">—</span>}</td>

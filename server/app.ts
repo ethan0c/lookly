@@ -19,6 +19,7 @@ import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
 import { audit, cancelSync, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
 import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication, ignoreEmployer } from "./tracker.js";
+import { projectPay, targetYear } from "./pay.js";
 
 const PORT = SERVER.port;
 const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "127.0.0.1:5173", "localhost:5173"]);
@@ -221,7 +222,14 @@ route("GET", "/api/compensation", async () => {
     row.n++;
     seen.set(k, row);
   }
-  return { rows: await q<Compensation>("SELECT * FROM compensation ORDER BY lower(company), year DESC NULLS LAST"), applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled() };
+  // Each figure with its projection, when it is old, undated or thinly sourced.
+  const rows = (await q<Compensation>("SELECT * FROM compensation ORDER BY lower(company), year DESC NULLS LAST")).map((c) => {
+    const hourly = c.employment_type !== "full_time";
+    const amount = hourly ? c.hourly : (c.total ?? c.base);
+    const p = amount ? projectPay({ amount, unit: hourly ? "hour" : "year", year: c.year, confidence: c.confidence, origin: c.origin }) : null;
+    return { ...c, projected: p ? { amount: p.amount, ...p.projected } : null };
+  });
+  return { rows, applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled(), target: targetYear() };
 });
 route("POST", "/api/compensation", async ({ body }) => savePay(Pay.parse(body), "manual"));
 route("DELETE", "/api/compensation/:id", async ({ params }) => {
