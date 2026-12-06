@@ -54,7 +54,7 @@ const Entry = z
   })
   .passthrough();
 
-export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null };
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; appliedAt: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null };
 
 export function queue(): QueueJob[] {
   const file = path.join(root, "data", "queue.json");
@@ -83,7 +83,7 @@ export function queue(): QueueJob[] {
         ready = null;
       }
     }
-    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, prepared, blocked, ready, postedAt: x.job.postedAt });
+    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, appliedAt: x.appliedAt, prepared, blocked, ready, postedAt: x.job.postedAt });
   }
   return out;
 }
@@ -287,7 +287,7 @@ export async function setBrowserHidden(on: boolean): Promise<{ hidden: boolean }
 
 /* ── running jev ────────────────────────────────────────────────── */
 
-export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip" | "auto"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
 const tasks = new Map<string, Task>();
 let busy: string | null = null;
 
@@ -347,8 +347,57 @@ const safeId = (id: string) => {
   return id;
 };
 
+/**
+ * Fills a form the whole way: jev's `apply` without --submit fills each page, answers the questions
+ * its first pass leaves open (from its answer memory, or by Claude), walks to the last page and checks
+ * every value. A plain `fill` stops after page one with those questions unanswered, and jev will not
+ * send a form in that state. Nothing is sent here.
+ */
 export function prepare(jobId: string): Task {
-  return runJev(safeId(jobId), "prepare", ["fill", jobId], JEV.fillTimeoutMs);
+  return runJev(safeId(jobId), "prepare", ["apply", jobId], JEV.fillTimeoutMs * 2);
+}
+
+/** The applications jev sent since a moment, put on Lookly's record. One the record already holds is left alone. */
+async function recordApplied(since: string, detail: string): Promise<number> {
+  let n = 0;
+  for (const job of queue().filter((j) => j.status === "applied" && !!j.appliedAt && j.appliedAt >= since)) {
+    const existing = await one<{ id: number }>("SELECT id FROM applications WHERE jev_id = ?", [job.id]);
+    if (existing) continue;
+    const id = await createApplication({ company: job.company, role: job.title, url: job.url, location: job.location || null, source: "jev", applied_at: job.appliedAt!.slice(0, 10), jev_id: job.id });
+    await addEvent(id, { kind: "applied", at: job.appliedAt!, detail });
+    n++;
+  }
+  return n;
+}
+
+/**
+ * Applications with nobody reviewing them: jev's own `daily` run, which fills, answers and sends one
+ * form at a time inside the person's standing policy (data/policy.json) and jev's daily limits, and
+ * stops at the first sign a site is asking for a person. A form jev is not sure of is not sent: it is
+ * left for review. New jobs are not searched for here; the queue is used as it is.
+ */
+export function autoApply(target: number): Task {
+  if (!existsSync(path.join(root, "data", "policy.json"))) throw new Error("jev has no standing policy yet (data/policy.json). Run /daily in Claude Code inside jev-job-search once to write it; jev will not send unattended without one.");
+  const n = Math.max(1, Math.min(JEV.autoMax, Math.round(target)));
+  const minutes = Math.min(JEV.autoMaxMinutes, n * JEV.autoMinutesEach);
+  const since = new Date().toISOString();
+  return runJev("auto", "auto", ["daily", "--target", String(n), "--max-minutes", String(minutes), "--no-discover"], (minutes + 10) * 60_000, async () => {
+    const recorded = await recordApplied(since, "sent by jev's unattended run, inside your standing policy");
+    const now = queue();
+    return { applied: now.filter((j) => j.status === "applied" && !!j.appliedAt && j.appliedAt >= since).length, recorded, forYou: now.filter((j) => j.prepared && j.status !== "applied").length };
+  });
+}
+
+/** Asks a running unattended run to stop after the application it is on. */
+export function stopAuto(): Promise<{ asked: boolean }> {
+  const st = jevState();
+  const tsx = path.join(st.path, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  if (activeTask()?.step !== "auto" || !existsSync(tsx)) return Promise.resolve({ asked: false });
+  return new Promise((resolve) => {
+    const child = spawn(tsx, ["src/cli.ts", "daily", "--stop"], { cwd: st.path, env: process.env, stdio: "ignore" });
+    child.on("close", (code) => resolve({ asked: code === 0 }));
+    child.on("error", () => resolve({ asked: false }));
+  });
 }
 
 export const Edit = z.object({ selector: z.string().min(1), value: z.string() });

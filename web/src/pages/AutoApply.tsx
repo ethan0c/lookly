@@ -76,6 +76,32 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
 
   const job = q.data?.jobs.find((j) => j.id === sel) ?? null;
 
+  // The unattended run. It belongs to the server, so one started before this page was opened is picked up again.
+  const [autoN, setAutoN] = useState(5);
+  const auto = useTask();
+  const active = q.data?.active ?? null;
+  const autoTask = auto.task ?? (active?.step === "auto" ? active : null);
+  const autoRunning = autoTask?.state === "running";
+  const startAuto = () => {
+    if (!confirm(`Let jev apply to up to ${autoN} job${autoN === 1 ? "" : "s"} from the top of the queue on its own?\n\nIt fills, answers and SENDS each form without showing it to you, inside your jev policy and daily limits. A sent application cannot be taken back. Forms it is not sure of are not sent; they wait under "To review".`)) return;
+    void auto.run(
+      () => api<Task>("/api/jev/auto", { method: "POST", body: { count: autoN } }),
+      (t) => {
+        const res = t.result as { applied?: number; forYou?: number } | null;
+        if (t.state === "done") toast(`${res?.applied ?? 0} sent · ${res?.forYou ?? 0} waiting for your review`);
+        void q.reload();
+      },
+    );
+  };
+  const stopAuto = async () => {
+    try {
+      const r = await api<{ asked: boolean }>("/api/jev/auto/stop", { method: "POST" });
+      toast(r.asked ? "Asked. jev finishes the application it is on and opens no other." : "No unattended run is working right now.", !r.asked);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   return (
     <>
     <section className="hero">
@@ -83,18 +109,29 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
       <div className="hero-inner">
         <h1 className="hero-title lk-up">
           Forms filled out of sight.
-          <span className="second">You approve every send.</span>
+          <span className="second">Sent by you, or on their own.</span>
         </h1>
         <p className="hero-sub lk-up" style={{ animationDelay: "0.05s" }}>
           {hidden ? (
             <>
-              jev fills forms in a Chrome <span className="mark">you never see</span>. Your screen stays yours, and nothing is sent until you press Send.
+              jev fills forms in a Chrome <span className="mark">you never see</span>. Review and send them one at a time, or let jev apply on its own inside your policy.
             </>
           ) : (
-            "jev opens its own Chrome window for each form. Nothing is sent until you press Send."
+            "jev opens its own Chrome window for each form. Review and send them one at a time, or let jev apply on its own inside your policy."
           )}
         </p>
         <div className="hero-actions lk-up" style={{ animationDelay: "0.1s" }}>
+          <button className="btn-chip" onClick={startAuto} disabled={!!active || autoRunning || !jev?.found} title="jev fills, answers and sends without review, inside your policy and daily limits">
+            Auto-apply to {autoN}
+            <span className="chip-icon">{autoRunning ? <Loader2 className="spin" /> : <Wand2 />}</span>
+          </button>
+          <select className="select" aria-label="How many applications" style={{ width: "auto" }} value={autoN} disabled={autoRunning} onChange={(e) => setAutoN(Number(e.target.value))}>
+            {[1, 3, 5, 10, 15].map((n) => (
+              <option key={n} value={n}>
+                {n} job{n === 1 ? "" : "s"}
+              </option>
+            ))}
+          </select>
           <button className="btn-chip" onClick={switchBrowser} disabled={!!q.data?.active} title="Where jev's Chrome runs">
             {hidden ? "Browser hidden" : "Browser window shown"}
             <span className="chip-icon">{hidden ? <EyeOff /> : <Eye />}</span>
@@ -118,7 +155,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         <div className="banner warn" style={{ marginBottom: 16 }}>
           <AlertTriangle />
           <div className="grow">
-            <b>Your jev checkout cannot take edits yet.</b> Without its <span className="code">amend</span> command, a corrected answer makes jev refuse to send the form. Check out the <span className="code">claude/review-amend</span> branch of jev-job-search.
+            <b>Your jev checkout cannot take edits yet.</b> Without its <span className="code">amend</span> command, a corrected answer makes jev refuse to send the form. Update jev-job-search to a version that has it.
           </div>
         </div>
       )}
@@ -126,6 +163,22 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         <div className="banner info" style={{ marginBottom: 16 }}>
           <CircleAlert />
           <div className="grow">jev has no profile yet. Run <span className="code">/setup</span> in Claude Code inside jev-job-search first.</div>
+        </div>
+      )}
+
+      {autoTask && (
+        <div className="stack" style={{ gap: 8, marginBottom: 16 }}>
+          <TaskLog task={autoTask} />
+          {autoRunning && (
+            <div className="row">
+              <button className="btn sm" onClick={stopAuto}>
+                <X /> Stop after this application
+              </button>
+              <span className="faint" style={{ fontSize: 12.5 }}>
+                jev sends one form at a time. Anything it is not sure of is left under "To review".
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -246,7 +299,7 @@ function TaskLog({ task }: { task: Task }) {
   useEffect(() => {
     if (task.state === "failed") setOpen(true);
   }, [task.state]);
-  const label = { prepare: "Filling the form", amend: "Writing your answers", send: "Sending", close: "Closing the tab", skip: "Removing it from the queue" }[task.step];
+  const label = { prepare: "Filling the form", amend: "Writing your answers", send: "Sending", close: "Closing the tab", skip: "Removing it from the queue", auto: "Applying on its own" }[task.step];
   return (
     <div className={`banner ${task.state === "failed" ? "bad" : task.state === "done" ? "good" : "info"}`} style={{ flexDirection: "column", gap: 8 }}>
       <div className="row" style={{ width: "100%" }}>
@@ -325,7 +378,7 @@ function Prepare({ job, busy, onDone }: { job: QueueJob; busy: boolean; onDone: 
             Prepare form
           </button>
           <span className="faint" style={{ fontSize: 12.5 }}>
-            Fills page one in jev's Chrome. Nothing is sent.
+            Fills every page and answers the open questions in jev's Chrome. Nothing is sent.
           </span>
         </div>
       </div>
@@ -390,7 +443,7 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
   const mismatches = review.fields.filter((f) => f.flags.includes("mismatch")).length;
   const problems = review.fields.filter((f) => f.flags.some((x) => x === "failed" || x === "empty" || x === "open")).length;
   const running = busy || task?.state === "running";
-  const blocker = changed.length ? `Write your ${changed.length} change${changed.length === 1 ? "" : "s"} to the form first` : seen < must.length ? `Confirm ${must.length - seen} flagged answer${must.length - seen === 1 ? "" : "s"}` : !review.ready ? (review.reason ? `jev: ${review.reason}` : "jev does not consider the form ready yet") : review.hasNext ? "This form has more pages; finish it in jev" : null;
+  const blocker = changed.length ? `Write your ${changed.length} change${changed.length === 1 ? "" : "s"} to the form first` : seen < must.length ? `Confirm ${must.length - seen} flagged answer${must.length - seen === 1 ? "" : "s"}` : !review.ready ? (review.reason ? `jev: ${review.reason}` : "jev has not finished this form: press Finish with jev") : review.hasNext ? "This form has more pages: press Finish with jev" : null;
 
   const write = () =>
     run(
@@ -440,6 +493,10 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
         onChanged();
       },
     );
+
+  // A form jev left unfinished (open questions, or more pages): jev's own apply answers and walks it. Nothing is sent.
+  const unfinished = !review.ready || review.hasNext;
+  const confirmAll = () => setConfirmed(new Set(must));
 
   const row = (f: ReviewField) => (
     <FieldRow
@@ -557,6 +614,17 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
         {changed.length > 0 && (
           <button className="btn ghost" disabled={running} onClick={() => setEdits({})}>
             Undo changes
+          </button>
+        )}
+        {seen < must.length && (
+          <button className="btn ghost" disabled={running} title="Mark every flagged answer as checked by you" onClick={confirmAll}>
+            <Check /> Confirm all {must.length - seen}
+          </button>
+        )}
+        {unfinished && !changed.length && (
+          <button className="btn" disabled={running} title="jev answers what is still open and walks the remaining pages. Nothing is sent." onClick={refill}>
+            {task?.step === "prepare" && task.state === "running" ? <Loader2 className="spin" /> : <Wand2 />}
+            Finish with jev
           </button>
         )}
         <button className="btn" disabled={running || !changed.length} onClick={write}>

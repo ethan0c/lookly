@@ -5,7 +5,7 @@ import { bareCompany, cleanRole, decide, isReply, reconcile, roleOf, type Extrac
 import { createApplication, getApplication, known, listApplications, recordMail, saveInbox } from "./tracker.js";
 import { place, recoverAfterRestart, repairRecords, sync, syncQuery } from "./sync.js";
 import type { MailClient } from "./gmail.js";
-import { SYNC } from "./config.js";
+import { modelName, SYNC } from "./config.js";
 
 const read = (over: Partial<Extraction>): Extraction => ({ classification: "application_confirmation", company: null, via: null, job_title: null, job_id: null, employment_type: null, location: null, application_date: null, event_date: null, assessment_platform: null, interview_round: null, rejection_reason: null, offered_compensation: null, recruiter_name: null, recruiter_email: null, confidence: 0.95, evidence: null, ...over });
 const mail = (over: Partial<Mail>): Mail => ({ id: "m1", from: "jane.doe@capitalone.com", fromName: "Jane Doe", subject: "", snippet: "", receivedAt: Date.parse("2026-11-02"), ...over });
@@ -132,4 +132,11 @@ test("a sync closes a run an earlier process left open, and skips the person's o
   const runs = await q<{ finished_at: string | null }>("SELECT finished_at FROM sync_runs ORDER BY id");
   assert.ok(runs.every((x) => x.finished_at));
   assert.ok(await getSetting("lastGoodSync", null));
+});
+
+test("only the model's name is taken from LOOKLY_AI_MODEL", () => {
+  assert.equal(modelName("claude-haiku-5-5 first makes that much cheaper."), "claude-haiku-5-5");
+  assert.equal(modelName("  claude-haiku-5-5  "), "claude-haiku-5-5");
+  assert.equal(modelName(undefined), "claude-opus-5-5");
+  assert.equal(modelName("haiku please"), "claude-opus-5-5");
 });

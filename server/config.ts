@@ -17,6 +17,17 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 // A local .env (for example from `vercel env pull .env`) is read once. Vercel sets its variables itself.
 if (!process.env.VERCEL && existsSync(path.join(ROOT, ".env"))) process.loadEnvFile(path.join(ROOT, ".env"));
 
+/**
+ * The model to read mail with. Only the first word of LOOKLY_AI_MODEL counts, so a note pasted after
+ * the name ("claude-haiku-5-5 is cheaper") cannot turn every read into "model not found".
+ */
+export function modelName(raw: string | undefined): string {
+  const name = (raw ?? "").trim().split(/\s+/)[0] ?? "";
+  if (/^claude-[a-z0-9.-]+$/i.test(name)) return name;
+  if (raw?.trim()) console.warn(`LOOKLY_AI_MODEL is not a model name (${JSON.stringify(raw.slice(0, 40))}); using claude-opus-5-5.`);
+  return "claude-opus-5-5";
+}
+
 export const HOSTED = !!process.env.VERCEL || process.env.LOOKLY_HOSTED === "1";
 export const DATA_DIR = process.env.LOOKLY_DATA ?? path.join(ROOT, "data");
 export const DATABASE_URL = process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? null;
@@ -55,7 +66,7 @@ export const AI = {
   /** Set ANTHROPIC_API_KEY to have Claude read job emails. Without it the rules in classify.ts decide. */
   enabled: !!process.env.ANTHROPIC_API_KEY && process.env.LOOKLY_AI !== "off",
   /** claude-haiku-5-5 costs about a fortieth as much per email; set LOOKLY_AI_MODEL to use it. */
-  model: process.env.LOOKLY_AI_MODEL ?? "claude-opus-5-5",
+  model: modelName(process.env.LOOKLY_AI_MODEL),
   /** Body text sent per email. Longer mail is cut at a sentence boundary, never mid-word. */
   bodyChars: 6000,
   /** Below this confidence an email waits in the inbox for the person. */
@@ -87,6 +98,10 @@ export const JEV = {
   /** Where the jev-job-search checkout lives. Settable in the app. */
   defaultPath: process.env.JEV_PATH ?? path.resolve(ROOT, "..", "jev-job-search"),
   fillTimeoutMs: 6 * 60_000,
+  /** An unattended run: the most applications one may be asked for (jev's own ceiling), and how long it may last. */
+  autoMax: 25,
+  autoMinutesEach: 10,
+  autoMaxMinutes: 180,
   stepTimeoutMs: 3 * 60_000,
 } as const;
 

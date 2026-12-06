@@ -190,6 +190,9 @@ async function readWithAi(mail: MailClient, m: Mail): Promise<Read> {
     // A rejected key or a missing permission fails every email the same way: stop the run and say so, instead of filing the whole mailbox by the rules.
     if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError)
       throw new Error("Anthropic rejected ANTHROPIC_API_KEY. Check the key at platform.claude.com, then restart Lookly so it picks up the new value; or remove the variable to sync with the built-in rules.");
+    // A model that does not exist fails every email the same way: stop, rather than file the whole run by the rules.
+    if (err instanceof Anthropic.NotFoundError || (err instanceof Anthropic.BadRequestError && /model/i.test(err.message)))
+      throw new Error(`Anthropic has no model called "${AI.model}". Set LOOKLY_AI_MODEL to a model name such as claude-haiku-5-5 (nothing else on the line), then restart Lookly.`);
     console.error(`AI reader failed on ${m.id}: ${err instanceof Error ? err.message : String(err)}`);
     return { m, failed: true };
   }
