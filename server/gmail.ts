@@ -18,7 +18,17 @@ import type { Mail } from "./classify.js";
 export type Purpose = "login" | "gmail";
 
 const Stored = z.object({ email: z.string(), refreshToken: z.string(), connectedAt: z.string() });
-const TokenReply = z.object({ access_token: z.string(), expires_in: z.number(), refresh_token: z.string().optional() });
+const TokenReply = z.object({ access_token: z.string(), expires_in: z.number(), refresh_token: z.string().optional(), scope: z.string().optional() });
+
+/** Turns a refused Gmail call into a sentence that says what to change. */
+export function readRefusal(status: number, body: string): string {
+  if (/SERVICE_DISABLED|accessNotConfigured|has not been used in project|is disabled/i.test(body))
+    return "The Gmail API is not enabled in the Google Cloud project that owns this OAuth client. Enable it (APIs & Services, Library, Gmail API), wait a few minutes, then sync again.";
+  if (/insufficient.*(scope|permission)|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(body))
+    return "Lookly was not given permission to read Gmail. Disconnect Gmail in Settings and connect again, and leave the \"Read your email\" box ticked on Google's screen.";
+  const why = /"message":\s*"([^"]+)"/.exec(body)?.[1];
+  return `Gmail answered ${status} for a read${why ? `: ${why}` : "."}`;
+}
 
 export const hasClient = () => !!(GMAIL.clientId && GMAIL.clientSecret);
 
@@ -61,6 +71,8 @@ export async function finishAuth(state: string, code: string, redirect: string):
   const who = z.object({ email: z.string(), email_verified: z.boolean().optional() }).parse(await (await fetch(GMAIL.userinfo, { headers: { authorization: `Bearer ${t.access_token}` } })).json());
   if (who.email_verified === false) throw new Error("That Google account's address is not verified.");
   if (p.purpose === "gmail") {
+    if (t.scope !== undefined && !t.scope.split(" ").includes(GMAIL.scope))
+      throw new Error("Google did not give Lookly permission to read Gmail. Connect again and leave the \"Read your email\" box ticked.");
     if (!t.refresh_token) throw new Error("Google did not return a refresh token. Remove Lookly at myaccount.google.com/permissions and connect again.");
     await setSetting("gmail", seal(JSON.stringify({ email: who.email, refreshToken: t.refresh_token, connectedAt: new Date().toISOString() })));
   }
@@ -106,7 +118,11 @@ export function parseFrom(from: string): { address: string; name: string } {
 
 const decode = (s: string) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 
-export type MailClient = { email: string; search(query: string, max: number): Promise<string[]>; brief(id: string): Promise<Mail> };
+export type MailClient = {
+  email: string;
+  search(query: string, max: number, seen: ReadonlySet<string>): Promise<{ ids: string[]; more: boolean }>;
+  brief(id: string): Promise<Mail>;
+};
 
 export async function client(): Promise<MailClient | null> {
   if (!hasClient()) return null;
@@ -128,21 +144,30 @@ export async function client(): Promise<MailClient | null> {
       await new Promise((r) => setTimeout(r, 1500));
       return get(url, tries - 1);
     }
-    if (!res.ok) throw new Error(`Gmail answered ${res.status} for a read.`);
+    if (!res.ok) throw new Error(readRefusal(res.status, await res.text().catch(() => "")));
     return res.json();
   };
   return {
     email: stored.email,
-    async search(query, max) {
+    async search(query, max, seen) {
       const ids: string[] = [];
       let page: string | undefined;
       do {
-        const p = new URLSearchParams({ q: query, maxResults: String(Math.min(500, max - ids.length)), ...(page ? { pageToken: page } : {}) });
+        const p = new URLSearchParams({ q: query, maxResults: "500", ...(page ? { pageToken: page } : {}) });
         const r = MessageList.parse(await get(`${GMAIL.api}/messages?${p}`));
-        ids.push(...(r.messages ?? []).map((m) => m.id));
+        const messages = r.messages ?? [];
+        for (let i = 0; i < messages.length; i++) {
+          const m = messages[i]!;
+          if (seen.has(m.id)) continue;
+          ids.push(m.id);
+          if (ids.length === max) {
+            const rest = messages.slice(i + 1);
+            return { ids, more: rest.some((other) => !seen.has(other.id)) || !!r.nextPageToken };
+          }
+        }
         page = r.nextPageToken;
-      } while (page && ids.length < max);
-      return ids;
+      } while (page);
+      return { ids, more: false };
     },
     async brief(id) {
       const p = new URLSearchParams([["format", "metadata"], ["metadataHeaders", "From"], ["metadataHeaders", "Subject"]]);

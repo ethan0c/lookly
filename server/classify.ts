@@ -39,18 +39,14 @@ export function kindOf(subject: string, snippet: string): Kind | "unclear" | nul
 const NOISE_SENDERS = /jobalerts|jobs-noreply@linkedin|messages-noreply@linkedin|@indeed\.com$|@(?:e\.)?glassdoor|joinhandshake\.com$|@ziprecruiter|@simplify\.jobs$|@wellfound|@hired\.com|newsletter|@substack|@medium\.com/i;
 const NOISE_SUBJECTS = /new jobs? (?:for you|match|alert)|jobs? (?:you may|you might) (?:like|be interested)|recommended jobs|job alert|is hiring|\bhiring now\b|webinar|newsletter|career fair|info session|\bevent\b.*\bregist|your (?:weekly|daily) digest|people viewed your profile/i;
 
-export function isNoise(m: Pick<Mail, "from" | "subject">): boolean {
-  return NOISE_SENDERS.test(m.from) || NOISE_SUBJECTS.test(m.subject);
-}
-
 const norm = (s: string) => s.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 const SUFFIX = /\b(inc|llc|ltd|corp|corporation|co|company|gmbh|ulc|plc|technologies|technology|group|holdings)\b/g;
 /** A company's name as it would be recognised in an email: lower case, without the legal ending. */
 export const companyKey = (name: string) => norm(name).replace(SUFFIX, " ").replace(/\s+/g, " ").trim();
 
 /** Domains of applicant-tracking systems and mail services: they say nothing about who the employer is. */
-const ATS_DOMAINS = /greenhouse|lever\.co|ashbyhq|myworkday|workday|icims|smartrecruiters|successfactors|taleo|jobvite|bamboohr|rippling|workable|recruitee|breezy|jazzhr|teamtailor|avature|eightfold|oraclecloud|phenom|gem\.com|gmail|outlook|hotmail|yahoo|hackerrank|codesignal|codility|hirevue|modernhire|sendgrid|mailgun|amazonses|mandrill/i;
-const NAME_NOISE = /\b(recruiting|recruitment|recruiter|careers?|talent( acquisition)?|hiring( team)?|university|campus|early (careers|talent)|people( team)?|hr|jobs?|team|notifications?|no[- ]?reply|do not reply|via workday|workday|greenhouse|lever|ashby|the)\b/gi;
+const ATS_DOMAINS = /greenhouse|lever\.co|ashbyhq|myworkday|workday|icims|smartrecruiters|successfactors|taleo|jobvite|bamboohr|rippling|workable|recruitee|breezy|jazzhr|teamtailor|avature|eightfold|oraclecloud|phenom|gem\.com|gmail|outlook|hotmail|yahoo|hackerrank|codesignal|codility|hirevue|modernhire|sendgrid|mailgun|amazonses|mandrill|indeed|linkedin|handshake|simplify\.jobs|ziprecruiter|glassdoor|wellfound|hired\.com/i;
+const NAME_NOISE = /\b(recruiting|recruitment|recruiter|careers?|talent( acquisition)?|hiring( team)?|university|campus|early (careers|talent)|people( team)?|hr|jobs?|team|notifications?|no[- ]?reply|do not reply|via workday|workday|greenhouse|lever|ashby|indeed|linkedin|handshake|simplify|ziprecruiter|glassdoor|wellfound|the)\b/gi;
 
 const tidy = (s: string) =>
   s
@@ -160,12 +156,13 @@ export type Decision =
  * person in the inbox, with the best guess filled in. A guess is never written as fact.
  */
 export function decide(m: Mail, apps: Known[]): Decision {
-  if (isNoise(m)) return { action: "ignore", reason: "a job alert or newsletter" };
   const kind = kindOf(m.subject, m.snippet);
+  if (NOISE_SUBJECTS.test(m.subject) || (NOISE_SENDERS.test(m.from) && kind === null))
+    return { action: "ignore", reason: "a job alert or newsletter" };
   const company = companyOf(m);
   const role = roleOf(m, company);
   const jobId = jobIdOf(m);
-  const candidates = candidatesFor(m, company, apps);
+  const candidates = candidatesFor(m, company, apps).filter((a) => !jobId || !a.job_id || a.job_id.toLowerCase() === jobId.toLowerCase());
   if (kind === null) {
     if (!candidates.length) return { action: "ignore", reason: "not about an application" };
     return { action: "review", kind: null, company, role, candidates, reason: "it mentions a company you applied to, but not what happened" };

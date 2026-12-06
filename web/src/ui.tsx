@@ -33,6 +33,19 @@ export const EVENT: Record<string, { label: string; icon: LucideIcon; color: str
   message: { label: "Message", icon: MessageSquare, color: "var(--text-2)" },
 };
 
+/** The mark: two eyes on an ink tile, looking up and ahead. */
+export function Logo({ size = 28 }: { size?: number }) {
+  return (
+    <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <rect width="32" height="32" rx="9" fill="var(--logo-bg)" />
+      <circle cx="10.6" cy="17" r="5.3" fill="var(--accent)" />
+      <circle cx="21.4" cy="17" r="5.3" fill="var(--accent)" />
+      <circle cx="12.4" cy="15.3" r="2.4" fill="var(--logo-bg)" />
+      <circle cx="23.2" cy="15.3" r="2.4" fill="var(--logo-bg)" />
+    </svg>
+  );
+}
+
 export function Pill({ status }: { status: Status }) {
   const s = STATUS[status];
   return (

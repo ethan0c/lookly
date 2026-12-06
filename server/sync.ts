@@ -40,8 +40,10 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const days = await getSetting("firstRunDays", SYNC.firstRunDays as number);
     const since = last ? new Date(Date.parse(last) - SYNC.overlapDays * 86_400_000) : new Date(Date.now() - days * 86_400_000);
     const seen = await seenMail();
-    const ids = (await mail.search(syncQuery(since), SYNC.maxMessages)).filter((id) => !seen.has(id));
-    // Gmail lists newest first. Read oldest first, so an application exists before the rejection that follows it.
+    const found = await mail.search(syncQuery(since), SYNC.maxMessages, seen);
+    const ids = found.ids;
+    out.more = found.more;
+    // Gmail lists newest first. Within this run, process older mail first so a receipt can precede its reply.
     ids.reverse();
     for (let i = 0; i < ids.length; i += GMAIL.concurrency) {
       if (Date.now() - started > SYNC.budgetMs) {

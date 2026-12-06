@@ -54,6 +54,26 @@ test("with several applications at one company and no role named, the email wait
   if (byId.action === "update") assert.equal(byId.app.id, 2);
 });
 
+test("a different requisition ID does not overwrite an application with the same title", () => {
+  const apps = [{ id: 1, company: "Acme", role: "Software Engineer Intern", job_id: "REQ-12345", applied_at: null }];
+  const receipt = decide(mail({ fromName: "Acme", subject: "Thank you for applying to Acme (REQ-67890)", snippet: "We received your application for the Software Engineer Intern role." }), apps);
+  assert.equal(receipt.action, "create");
+  if (receipt.action === "create") assert.equal(receipt.jobId, "REQ-67890");
+  const rejection = decide(mail({ fromName: "Acme", subject: "Update on your Acme application (REQ-67890)", snippet: "Unfortunately, we are not moving forward." }), apps);
+  assert.equal(rejection.action, "review");
+});
+
 test("job alerts are ignored", () => {
   assert.equal(decide(mail({ from: "jobalerts-noreply@linkedin.com", subject: "30 new jobs for you", snippet: "apply now" }), []).action, "ignore");
+});
+
+test("an Indeed application receipt is not discarded as a job alert", () => {
+  const d = decide(mail({
+    from: "messages-noreply@indeed.com",
+    fromName: "Indeed",
+    subject: "Thank you for applying to Acme",
+    snippet: "We received your application for the Data Analyst Intern role.",
+  }), []);
+  assert.equal(d.action, "create");
+  if (d.action === "create") assert.deepEqual([d.company, d.role], ["Acme", "Data Analyst Intern"]);
 });

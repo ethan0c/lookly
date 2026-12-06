@@ -37,7 +37,7 @@ export const SYNC = {
   /** The first sync looks this far back. Later syncs start a day before the last good one, so nothing falls between two runs. */
   firstRunDays: 220,
   overlapDays: 1,
-  /** Upper bound on emails listed in one sync. */
+  /** Upper bound on unread search hits processed in one sync. */
   maxMessages: 1500,
   /**
    * A run stops reading after this long and says there is more. On Vercel a function has a time

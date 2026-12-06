@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { useMemoryDb } from "./db.js";
+import { getSetting, useMemoryDb } from "./db.js";
 import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats } from "./tracker.js";
 import { claimLock, releaseLock, seal, unseal } from "./db.js";
 import { importRows, mapStatus, readCsv } from "./importer.js";
-import { place } from "./sync.js";
+import { place, sync } from "./sync.js";
+import type { MailClient } from "./gmail.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "applied", at: "2026-10-01" }, { kind: "assessment", at: "2026-10-05" }, { kind: "rejection", at: "2026-10-20" }]), { status: "rejected", stage: "assessment" });
@@ -48,6 +49,29 @@ test("a sync places a confirmation, then the rejection that follows it", async (
   const app = (await getApplication((await known())[0]!.id))!;
   assert.equal(app.status, "rejected");
   assert.equal(app.timeline.length, 2);
+});
+
+test("a capped Gmail search keeps the sync checkpoint back until older mail is read", async () => {
+  await useMemoryDb();
+  const messages = [
+    { id: "new", from: "jobs@ramp.com", fromName: "Ramp", subject: "Thank you for applying to Ramp", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: Date.parse("2026-12-01") },
+    { id: "old", from: "jobs@notion.so", fromName: "Notion", subject: "Thank you for applying to Notion", snippet: "We received your application for the Data Analyst Intern role.", receivedAt: Date.parse("2026-11-01") },
+  ];
+  const mail: MailClient = {
+    email: "owner@example.com",
+    async search(_query, _max, seen) {
+      const remaining = messages.filter((m) => !seen.has(m.id));
+      return { ids: remaining.slice(0, 1).map((m) => m.id), more: remaining.length > 1 };
+    },
+    async brief(id) { return messages.find((m) => m.id === id)!; },
+  };
+  const first = await sync("manual", mail);
+  assert.deepEqual([first.added, first.more], [1, true]);
+  assert.equal(await getSetting("lastGoodSync", null), null);
+  const second = await sync("manual", mail);
+  assert.deepEqual([second.added, second.more], [1, false]);
+  assert.ok(await getSetting("lastGoodSync", null));
+  assert.equal((await known()).length, 2);
 });
 
 test("weekly counts start on Monday, and a lock is held by one run at a time", async () => {
