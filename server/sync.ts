@@ -12,7 +12,7 @@ import { aiEnabled, extract } from "./ai.js";
 import { bareCompany, cleanRole, decide, isReply, noise, reconcile, UNNAMED, type Extraction, type Mail } from "./classify.js";
 import { claimLock, getSetting, one, q, releaseLock, renewLock, setSetting, tx, type InboxItem } from "./db.js";
 import { client, connection, type MailClient } from "./gmail.js";
-import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, restand, saveInbox, seenMail, sweepExpired, threadApplication } from "./tracker.js";
+import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, restand, saveInbox, seenMail, sweepExpired, threadApplication, ignoredFor } from "./tracker.js";
 
 const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", "candidacy", "internship", "recruiting", "recruiter", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"', '"thanks for applying"', '"your submission"'];
 
@@ -272,7 +272,12 @@ export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; fa
   if (read.failed) out.failures++;
   await tx(async (d) => {
     const apps = await known(d);
-    const dec: ReturnType<typeof decide> = read.mine ? { action: "ignore", reason: "sent by you" } : x ? reconcile(x, m, apps, await threadApplication(m.threadId, d), AI.sure) : decide(m, apps);
+    const first: ReturnType<typeof decide> = read.mine ? { action: "ignore", reason: "sent by you" } : x ? reconcile(x, m, apps, await threadApplication(m.threadId, d), AI.sure) : decide(m, apps);
+    // An employer or sender the person chose to ignore is set aside whatever the email says.
+    const terms = (await d.query<{ value: string }>("SELECT value FROM settings WHERE key = 'ignoreEmployers'"))[0]?.value;
+    const about = first.action === "update" ? first.app.company : first.action === "ignore" ? null : first.company;
+    const skip = terms ? ignoredFor(m, x?.company ?? about, JSON.parse(terms) as string[]) : null;
+    const dec: ReturnType<typeof decide> = skip && first.action !== "ignore" ? { action: "ignore", reason: `you chose to ignore ${skip}` } : first;
     const received = new Date(m.receivedAt).toISOString();
     const base = { gmail_id: m.id, sender: m.from, sender_name: m.fromName, subject: m.subject, snippet: m.snippet, received_at: received, thread_id: m.threadId ?? null, ai: x ? 1 : read.failed ? -1 : 0, confidence: x?.confidence ?? null, evidence: x?.evidence ?? null };
     const extra = x ? extraOf(x) : {};

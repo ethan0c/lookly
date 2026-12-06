@@ -195,6 +195,33 @@ export async function deleteApplication(id: number): Promise<void> {
   await q("DELETE FROM applications WHERE id = ?", [id]);
 }
 
+/**
+ * The employer or sender on the person's ignore list that an email is from or about, if any. A term
+ * matches the sender's address, the sender's name, or the employer the email names.
+ */
+export function ignoredFor(m: { from: string; fromName: string }, company: string | null | undefined, terms: string[]): string | null {
+  const hay = [m.from, m.fromName, company ?? ""].join(" \n ").toLowerCase();
+  return terms.map((t) => t.trim()).find((t) => t.length >= 2 && hay.includes(t.toLowerCase())) ?? null;
+}
+
+/**
+ * Takes an employer the person chose to ignore off the record: the applications email made for it
+ * are removed and its mail is set aside. An application the person added, imported or sent through
+ * jev is theirs and stays.
+ */
+export async function ignoreEmployer(term: string): Promise<{ applications: number; mail: number }> {
+  const t = `%${term.trim().toLowerCase().replace(/[%_]/g, "")}%`;
+  if (t.length < 4) return { applications: 0, mail: 0 };
+  return tx(async (d) => {
+    const gone = await d.query<{ id: number }>("DELETE FROM applications WHERE source = 'email' AND lower(company) LIKE ? RETURNING id", [t]);
+    const mail = await d.query<{ gmail_id: string }>(
+      "UPDATE inbox SET state = 'ignored', reason = ?, kind = NULL, company = NULL, role = NULL, application_id = NULL, subject = '', snippet = '', evidence = NULL WHERE state <> 'ignored' AND (lower(sender) LIKE ? OR lower(sender_name) LIKE ? OR lower(COALESCE(company, '')) LIKE ?) RETURNING gmail_id",
+      [`you chose to ignore ${term.trim()}`, t, t, t],
+    );
+    return { applications: gone.length, mail: mail.length };
+  });
+}
+
 export type EventExtra = Partial<Pick<Event, "thread_id" | "occurs_at" | "evidence" | "confidence" | "platform" | "round" | "detail">>;
 
 /** Adds an event. An email is on an application's timeline once: a second attempt adds nothing. */

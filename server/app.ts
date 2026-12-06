@@ -18,7 +18,7 @@ import { clearCookie, isCron, sessionCookie, sessionOf } from "./auth.js";
 import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
 import { audit, due, isSyncing, lastRuns, resortInbox, restoreMail, scanRange, sync } from "./sync.js";
-import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication } from "./tracker.js";
+import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication, ignoreEmployer } from "./tracker.js";
 
 const PORT = SERVER.port;
 const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "127.0.0.1:5173", "localhost:5173"]);
@@ -63,6 +63,7 @@ route("GET", "/api/state", async () => {
     scanFrom: await getSetting<string | null>("scanFrom", null),
     scanTo: await getSetting<string | null>("scanTo", null),
     lastGoodSync: await getSetting<string | null>("lastGoodSync", null),
+    ignoreEmployers: await getSetting<string[]>("ignoreEmployers", []),
     pinned: await getSetting<Record<string, string>>("pinned", {}),
   };
   const range = await scanRange();
@@ -316,9 +317,26 @@ route("POST", "/api/settings", async ({ body }) => {
       scanTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
       jevPath: z.string().min(1).max(500),
       pinned: z.record(z.string(), z.string().max(80)),
+      // Employers and senders whose mail is never tracked.
+      ignoreEmployers: z.array(z.string().trim().min(2).max(80)).max(100),
     })
     .partial()
     .parse(body);
+  if (s.ignoreEmployers) {
+    const before = new Set((await getSetting<string[]>("ignoreEmployers", [])).map((t) => t.toLowerCase()));
+    s.ignoreEmployers = [...new Set(s.ignoreEmployers)];
+    await setSetting("ignoreEmployers", s.ignoreEmployers);
+    // A newly ignored employer is taken off the record at once.
+    let applications = 0;
+    let mail = 0;
+    for (const t of s.ignoreEmployers.filter((x) => !before.has(x.toLowerCase()))) {
+      const r = await ignoreEmployer(t);
+      applications += r.applications;
+      mail += r.mail;
+    }
+    delete s.ignoreEmployers;
+    if (!Object.keys(s).length) return { ok: true, removed: { applications, mail } };
+  }
   if (HOSTED && s.jevPath) delete s.jevPath;
   for (const [k, v] of Object.entries(s)) await setSetting(k, k === "pinned" ? Object.fromEntries(Object.entries(v as Record<string, string>).filter(([, x]) => x.trim())) : v);
   return { ok: true };

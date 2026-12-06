@@ -87,7 +87,7 @@ export type AppState = {
   news: News[];
   hasClient: boolean;
   syncing: boolean;
-  settings: { syncTime: string; autoSync: boolean; syncEvery: "daily" | "weekly"; notify: boolean; scanFrom: string | null; scanTo: string | null; lastGoodSync: string | null; pinned: Record<string, string> };
+  settings: { syncTime: string; autoSync: boolean; syncEvery: "daily" | "weekly"; notify: boolean; scanFrom: string | null; scanTo: string | null; lastGoodSync: string | null; ignoreEmployers: string[]; pinned: Record<string, string> };
   runs: SyncRun[];
   jev: { path: string; found: boolean; profile: boolean; queue: boolean; amend: boolean } | null;
   pendingInbox: number;
