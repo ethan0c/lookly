@@ -8,14 +8,17 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { AUTH, HOSTED, SERVER, SYNC, publicOrigin } from "./config.js";
-import { getSetting, setSetting, STAGES, STATUSES, type Application } from "./db.js";
+import { AI, AUTH, HOSTED, SERVER, SYNC, publicOrigin } from "./config.js";
+import { EMPLOYMENT, getSetting, one, q, setSetting, STAGES, STATUSES, type Application, type Compensation } from "./db.js";
+import { aiEnabled, research } from "./ai.js";
+import { canonicalCompany, companyKey, KINDS } from "./classify.js";
+import { STAGE_LABEL, STATUS_LABEL, toSheets, toXlsx, workbook } from "./export.js";
 import * as gmail from "./gmail.js";
 import { clearCookie, isCron, sessionCookie, sessionOf } from "./auth.js";
 import { importRows, readCsv, readXlsx } from "./importer.js";
 import * as jev from "./jev.js";
-import { isSyncing, lastRuns, sync } from "./sync.js";
-import { addEvent, createApplication, deleteApplication, getApplication, listApplications, pendingInbox, settleInbox, stats, unlockStatus, updateApplication } from "./tracker.js";
+import { audit, due, isSyncing, lastRuns, restoreMail, scanRange, sync } from "./sync.js";
+import { addEvent, createApplication, deleteApplication, deleteData, exportData, getApplication, listApplications, mergeApplications, news, newsSeen, pendingInbox, settleInbox, stats, unlockStatus, updateApplication } from "./tracker.js";
 
 const PORT = SERVER.port;
 const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, "127.0.0.1:5173", "localhost:5173"]);
@@ -55,15 +58,24 @@ route("GET", "/api/state", async () => {
   const settings = {
     syncTime: await getSetting("syncTime", SYNC.defaultTime as string),
     autoSync: await getSetting("autoSync", true),
+    syncEvery: await getSetting<"daily" | "weekly">("syncEvery", "daily"),
+    notify: await getSetting("notify", true),
+    scanFrom: await getSetting<string | null>("scanFrom", null),
+    scanTo: await getSetting<string | null>("scanTo", null),
     lastGoodSync: await getSetting<string | null>("lastGoodSync", null),
     pinned: await getSetting<Record<string, string>>("pinned", {}),
   };
+  const range = await scanRange();
   if (!HOSTED) await jev.loadJevPath();
   return {
     mode: HOSTED ? "hosted" : "local",
     owner: HOSTED ? AUTH.ownerEmail : null,
     gmail: await gmail.connection(),
+    sheets: await gmail.connection("sheets"),
     hasClient: gmail.hasClient(),
+    ai: { enabled: aiEnabled(), model: aiEnabled() ? AI.model : null },
+    range: { from: range.from ? new Date(range.from).toISOString() : null, to: range.to ? new Date(range.to).toISOString() : null },
+    news: await news(),
     syncing: await isSyncing(),
     settings,
     runs: await lastRuns(8),
@@ -72,7 +84,15 @@ route("GET", "/api/state", async () => {
   };
 });
 
-route("GET", "/api/stats", () => stats());
+route("GET", "/api/stats", ({ url }) => {
+  const p = (k: string) => url.searchParams.get(k) || null;
+  const d = (k: string) => (/^\d{4}-\d{2}-\d{2}$/.test(p(k) ?? "") ? p(k) : null);
+  return stats({ from: d("from"), to: d("to"), company: p("company"), type: p("type"), cycle: p("cycle") });
+});
+route("POST", "/api/news/seen", async () => {
+  await newsSeen();
+  return { ok: true };
+});
 
 /* ── applications ─────────────────────────────────────────── */
 
@@ -89,6 +109,10 @@ const AppPatch = z
     notes: z.string().max(10_000).nullable(),
     pay_hourly: z.number().min(0).max(1000).nullable(),
     starred: z.number().int().min(0).max(1),
+    employment_type: z.enum(EMPLOYMENT).nullable(),
+    recruiter_name: z.string().max(120).nullable(),
+    recruiter_email: z.string().max(200).nullable(),
+    offer_comp: z.string().max(200).nullable(),
   })
   .partial();
 
@@ -115,27 +139,113 @@ route("POST", "/api/applications/:id/note", async ({ params, body }) => {
   await addEvent(idOf(params), { kind: "note", at: new Date().toISOString(), detail: text });
   return getApplication(idOf(params));
 });
+route("POST", "/api/applications/:id/merge", async ({ params, body }) => {
+  const { from } = z.object({ from: z.number().int().positive() }).parse(body);
+  const out = await mergeApplications(idOf(params), from);
+  if (!out.ok) throw new HttpError(409, out.error ?? "Not merged.");
+  return getApplication(idOf(params));
+});
 route("DELETE", "/api/applications/:id", async ({ params }) => {
   await deleteApplication(idOf(params));
   return { ok: true };
 });
 
+const csvCell = (v: unknown) => {
+  const s = v === null || v === undefined ? "" : String(v);
+  // A cell that starts like a formula is kept as text in a spreadsheet.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
 route("GET", "/api/export.csv", async () => {
   const rows = await listApplications();
-  const cols = ["company", "role", "status", "stage", "applied_at", "updated_at", "job_id", "location", "url", "source", "notes"] as const;
-  const cell = (v: unknown) => {
-    const s = v === null || v === undefined ? "" : String(v);
-    // A cell that starts like a formula is kept as text in a spreadsheet.
-    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-  };
-  return { __raw: [cols.join(","), ...rows.map((r) => cols.map((c) => cell(r[c])).join(","))].join("\n"), type: "text/csv; charset=utf-8" };
+  const cols = ["company", "role", "status", "stage", "kind", "applied_at", "updated_at", "job_id", "location", "url", "source", "recruiter_name", "recruiter_email", "offer_comp", "notes"] as const;
+  return { __raw: [cols.join(","), ...rows.map((r) => cols.map((c) => csvCell(c === "status" ? STATUS_LABEL[r.status] : c === "stage" ? STAGE_LABEL[r.stage] : r[c])).join(","))].join("\n"), type: "text/csv; charset=utf-8" };
+});
+
+/**
+ * The nine-tab workbook, as an .xlsx (sent back as base64 for the page to save) or as a Google Sheet.
+ * When the Sheet cannot be made, the answer still carries the .xlsx, with the reason.
+ */
+route("POST", "/api/export", async ({ body }) => {
+  const { format, ids } = z.object({ format: z.enum(["xlsx", "sheets"]), ids: z.array(z.number().int()).max(20_000).optional() }).parse(body);
+  const book = await workbook(ids);
+  const name = `Lookly applications ${new Date().toISOString().slice(0, 10)}`;
+  const file = () => ({ name: `${name}.xlsx`, data: Buffer.from(toXlsx(book)).toString("base64") });
+  if (format === "xlsx") return { file: file() };
+  try {
+    return { sheet: await toSheets(book, name) };
+  } catch (err) {
+    return { file: file(), sheetError: err instanceof Error ? err.message : String(err) };
+  }
+});
+
+/* ── pay ──────────────────────────────────────────────────── */
+
+const Pay = z.object({
+  company: z.string().min(1).max(120),
+  role: z.string().max(200).nullable().default(null),
+  level: z.string().max(60).nullable().default(null),
+  employment_type: z.enum(EMPLOYMENT),
+  hourly: z.number().positive().max(10_000).nullable().default(null),
+  base: z.number().positive().max(100_000_000).nullable().default(null),
+  stock: z.number().positive().max(100_000_000).nullable().default(null),
+  bonus: z.number().positive().max(100_000_000).nullable().default(null),
+  total: z.number().positive().max(100_000_000).nullable().default(null),
+  currency: z.string().regex(/^[A-Z]{3}$/).default("USD"),
+  location: z.string().max(120).nullable().default(null),
+  year: z.number().int().min(2000).max(2100).nullable().default(null),
+  source_url: z.string().max(1000).regex(/^https?:\/\//i, "A source link starts with http:// or https://").nullable().default(null),
+  source_name: z.string().max(120).nullable().default(null),
+  confidence: z.enum(["high", "medium", "low"]).default("medium"),
+  note: z.string().max(500).nullable().default(null),
+});
+async function savePay(p: z.infer<typeof Pay>, origin: Compensation["origin"]): Promise<Compensation> {
+  if (p.hourly === null && p.base === null && p.total === null) throw new HttpError(400, "Give an hourly figure, a base salary or a total.");
+  const company = canonicalCompany(p.company);
+  return (await one<Compensation>(
+    `INSERT INTO compensation (company, company_key, role, level, employment_type, hourly, base, stock, bonus, total, currency, location, year, source_url, source_name, retrieved_at, confidence, origin, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    [company, companyKey(company), p.role, p.level, p.employment_type, p.hourly, p.base, p.stock, p.bonus, p.total, p.currency, p.location, p.year, p.source_url, p.source_name, new Date().toISOString(), p.confidence, origin, p.note],
+  ))!;
+}
+route("GET", "/api/compensation", async () => {
+  const apps = await listApplications();
+  // Each company and kind of role applied to, once, with whether a figure is on file.
+  const seen = new Map<string, { company: string; role: string; type: string; has: boolean; n: number }>();
+  for (const a of apps) {
+    const type = a.kind ?? "full_time";
+    const k = `${companyKey(canonicalCompany(a.company))}|${type}`;
+    const row = seen.get(k) ?? { company: canonicalCompany(a.company), role: a.role, type, has: false, n: 0 };
+    row.has ||= !!a.pay && a.pay.source_name !== "your imported tracker";
+    row.n++;
+    seen.set(k, row);
+  }
+  return { rows: await q<Compensation>("SELECT * FROM compensation ORDER BY lower(company), year DESC NULLS LAST"), applied: [...seen.values()].sort((x, y) => x.company.localeCompare(y.company)), ai: aiEnabled() };
+});
+route("POST", "/api/compensation", async ({ body }) => savePay(Pay.parse(body), "manual"));
+route("DELETE", "/api/compensation/:id", async ({ params }) => {
+  await q("DELETE FROM compensation WHERE id = ?", [idOf(params)]);
+  return { ok: true };
+});
+route("POST", "/api/compensation/research", async ({ body }) => {
+  if (!aiEnabled()) throw new HttpError(400, "Pay research needs the AI reader. Set ANTHROPIC_API_KEY.");
+  const { company, role, type } = z.object({ company: z.string().min(1).max(120), role: z.string().max(200).nullable().default(null), type: z.enum(EMPLOYMENT) }).parse(body);
+  let found;
+  try {
+    found = await research(company, role, type);
+  } catch (err) {
+    throw new HttpError(502, `The research did not finish: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!found) return { found: false };
+  const parsed = Pay.safeParse({ ...found, company, employment_type: type, role: found.role ?? role, note: found.note ? found.note.slice(0, 500) : null });
+  if (!parsed.success) return { found: false };
+  return { found: true, row: await savePay(parsed.data, "research") };
 });
 
 /* ── inbox and sync ───────────────────────────────────────── */
 
 route("GET", "/api/inbox", () => pendingInbox());
-const Kind = z.enum(["confirmation", "rejection", "assessment", "interview", "offer", "action"]);
+const Kind = z.enum(KINDS);
 route("POST", "/api/inbox/:gid", async ({ params, body }) => {
   const answer = z
     .discriminatedUnion("action", [
@@ -158,13 +268,28 @@ route("POST", "/api/sync", async () => {
   }
 });
 
+// Goes over the whole range again for missed assessments, interviews and rejections.
+route("POST", "/api/verify", async () => {
+  if (!(await gmail.connection())) throw new HttpError(400, "Connect Gmail first.");
+  try {
+    return await sync("manual", undefined, "verify");
+  } catch (e) {
+    throw new HttpError(409, (e as Error).message);
+  }
+});
+route("GET", "/api/audit", () => audit());
+route("POST", "/api/audit/restore/:gid", async ({ params }) => {
+  if (!(await restoreMail(String(params.gid)))) throw new HttpError(404, "That email is not among the excluded ones.");
+  return { ok: true };
+});
+
 // Vercel Cron calls this once a day (vercel.json). It is the only /api route open without a session, and it needs CRON_SECRET.
 route(
   "GET",
   "/api/cron/sync",
   async ({ req }) => {
     if (!isCron(req)) throw new HttpError(401, "Not the scheduler.");
-    if (!(await getSetting("autoSync", true))) return { skipped: "daily sync is off" };
+    if (!(await due())) return { skipped: (await getSetting("autoSync", true)) ? "weekly sync, not due yet" : "automatic sync is off" };
     if (!(await gmail.connection())) return { skipped: "Gmail is not connected" };
     return sync("cron");
   },
@@ -176,6 +301,11 @@ route("POST", "/api/settings", async ({ body }) => {
     .object({
       syncTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       autoSync: z.boolean(),
+      syncEvery: z.enum(["daily", "weekly"]),
+      notify: z.boolean(),
+      // A day, "all" for the whole mailbox, or null for the default start (June 15, 2026).
+      scanFrom: z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal("all")]).nullable(),
+      scanTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
       jevPath: z.string().min(1).max(500),
       pinned: z.record(z.string(), z.string().max(80)),
     })
@@ -191,6 +321,26 @@ route("POST", "/api/settings", async ({ body }) => {
 route("POST", "/api/gmail/connect", async (c) => ({ url: await gmail.authLink("gmail", redirectUri(c), c.origin) }));
 route("POST", "/api/gmail/disconnect", async () => {
   await gmail.disconnect();
+  return { ok: true };
+});
+route("POST", "/api/sheets/connect", async (c) => ({ url: await gmail.authLink("sheets", redirectUri(c), c.origin) }));
+route("POST", "/api/sheets/disconnect", async () => {
+  await gmail.disconnect("sheets");
+  return { ok: true };
+});
+
+/* ── your data ────────────────────────────────────────────── */
+
+route("GET", "/api/data/export.json", async () => ({ __raw: JSON.stringify(await exportData(), null, 2), type: "application/json; charset=utf-8" }));
+route("POST", "/api/data/delete", async ({ body }) => {
+  const { what } = z.object({ what: z.enum(["email", "all"]), confirm: z.literal("DELETE") }).parse(body);
+  if (await isSyncing()) throw new HttpError(409, "A sync is running. Try again when it has finished.");
+  if (what === "all") {
+    // Deleting everything also ends Lookly's access at Google.
+    await gmail.disconnect();
+    await gmail.disconnect("sheets");
+  }
+  await deleteData(what);
   return { ok: true };
 });
 
@@ -295,7 +445,7 @@ export async function handle(req: IncomingMessage, res: ServerResponse): Promise
           res.end();
           return true;
         }
-        return redirect(res, `${done.returnTo}/settings?gmail=connected`), true;
+        return redirect(res, `${done.returnTo}/settings?${done.purpose}=connected`), true;
       } catch (err) {
         return send(res, 400, page("That did not work", err instanceof Error ? err.message : String(err)), "text/html; charset=utf-8"), true;
       }
