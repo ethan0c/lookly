@@ -180,6 +180,9 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
   const iy = Math.max(-1, Math.min(1, look.y * 2)) * 22;
   const px = mx - 190;
   const line = { strokeOpacity: 0.45, ...S("land-line") };
+  // Parallax: nearer layers drift further against the pointer. Each layer is scaled up a touch so its
+  // edges never show, and the CSS transition gives the drift some weight.
+  const par = (depth: number) => ({ className: "scene-par", style: { transform: `translateX(${(-look.x * depth).toFixed(1)}px) scale(${1 + depth / 700})` } });
   return (
     <div className="scene" style={{ height }} aria-hidden>
       <svg width="100%" height="100%" viewBox="0 0 1440 460" preserveAspectRatio="xMidYMax slice">
@@ -207,7 +210,7 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
           </filter>
         </defs>
         <rect width="1440" height="460" fill="url(#lk-sky)" />
-        <g fill="#FFFFFF" opacity="0.7">
+        <g fill="#FFFFFF" opacity="0.7" {...par(-6)}>
           {[[120, 60, 1.5], [340, 120, 1], [610, 48, 1.5], [820, 96, 1], [1320, 70, 1.5], [1390, 210, 1], [720, 190, 1], [250, 230, 1]].map(([x, y, r]) => (
             <circle key={`${x}-${y}`} cx={x} cy={y} r={r} />
           ))}
@@ -253,7 +256,10 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
             </g>
           </g>
         )}
+        <g {...par(6)}>
         <path d="M0 330L90 300 210 312 300 286 430 300 540 280 700 304 860 284 1010 300 1160 282 1300 298 1440 286V460H0z" {...line} style={{ ...F("land-1"), ...S("land-line") }} />
+        </g>
+        <g {...par(12)}>
         <path d="M0 360L140 346 180 330 330 334 380 352 560 346 640 322 790 326 840 348 1040 344 1100 318 1260 322 1310 346 1440 340V460H0z" {...line} style={{ ...F("land-2"), ...S("land-line") }} />
         <path d="M180 330l150 4 50 18-140 0zM640 322l150 4 50 22-150-2zM1100 318l160 4 50 24-160-2z" {...line} style={{ ...F("land-3"), ...S("land-line") }} />
         {!apply && (
@@ -269,12 +275,17 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
             </g>
           </g>
         )}
+        </g>
+        <g {...par(18)}>
         <path d="M0 404L260 392 300 372 520 376 560 398 900 390 960 368 1200 372 1240 394 1440 388V460H0z" {...line} style={{ ...F("land-4"), ...S("land-line") }} />
-        <path d="M0 440L380 430 700 438 1060 428 1440 436V460H0z" style={F("land-5")} />
-        <g strokeOpacity="0.25" style={S("land-line")}>
-          {[446, 452].map((y) => (
-            <path key={y} d={`M0 ${y}H1440`} />
-          ))}
+        </g>
+        <g {...par(24)}>
+          <path d="M0 440L380 430 700 438 1060 428 1440 436V460H0z" style={F("land-5")} />
+          <g strokeOpacity="0.25" style={S("land-line")}>
+            {[446, 452].map((y) => (
+              <path key={y} d={`M0 ${y}H1440`} />
+            ))}
+          </g>
         </g>
         <rect width="1440" height="460" filter="url(#lk-grain)" opacity="0.35" />
       </svg>

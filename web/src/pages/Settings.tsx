@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, CalendarRange, Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Sheet, ShieldCheck, Wand2 } from "lucide-react";
+import { Bot, CalendarRange, Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Sheet, ShieldCheck, Wand2 } from "../icons";
 import { api, type AppState } from "../api";
-import { ago, fmtDate, useToast } from "../ui";
+import { ago, fmtDate, Skel, useToast } from "../ui";
 
 const PIN_FIELDS: { key: string; label: string; hint: string }[] = [
   { key: "gender", label: "Gender", hint: "Man, Woman, Non-binary, Decline" },
@@ -98,7 +98,33 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
     }
   };
 
-  if (!state) return <div className="page" />;
+  if (!state)
+    return (
+      <div className="page" style={{ maxWidth: 980 }} role="status" aria-label="Loading settings">
+        <div className="page-head">
+          <div className="stack" style={{ gap: 12 }}>
+            <Skel w={170} h={34} r={10} />
+            <Skel w={260} h={13} />
+          </div>
+        </div>
+        {[3, 2, 2].map((n, c) => (
+          <div key={c} className="card" style={{ marginBottom: 14 }}>
+            <div className="card-body" style={{ padding: "4px 24px" }}>
+              {Array.from({ length: n }, (_, i) => (
+                <div key={i} className="set-row">
+                  <div className="stack" style={{ gap: 9 }}>
+                    <Skel w={120} h={14} />
+                    <Skel w="88%" h={10} />
+                    <Skel w="64%" h={10} />
+                  </div>
+                  <Skel w={i ? 40 : 150} h={i ? 24 : 40} r={i ? 99 : 12} />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    );
   const s = state.settings;
 
   return (

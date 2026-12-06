@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, EyeOff, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, EyeOff, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "../icons";
 import { api, useData, waitTask, type AppState, type QueueJob, type Review, type ReviewField, type Task } from "../api";
-import { fmtDate, Monogram, navigate, useToast } from "../ui";
+import { fmtDate, Monogram, navigate, Skel, SkelRows, useToast } from "../ui";
 import { domainOf, Scene } from "../art";
 import { sound } from "../sound";
 
@@ -145,6 +145,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
             </div>
           </div>
           <div className="jobs-list">
+            {!q.data && <SkelRows n={6} logo={30} chip={false} className="skel-row job-skel" />}
             {q.data && jobs.length === 0 && (
               <div className="empty" style={{ padding: 28 }}>
                 {filter === "prepared" ? "No filled forms waiting. Pick a job from the queue and prepare it." : jev?.queue ? "Nothing here." : "jev has no queue yet. Run /discover in jev."}
@@ -329,7 +330,33 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
   }, [review]);
 
   if (r.error) return <div className="banner bad">{r.error}</div>;
-  if (!review || !groups) return <div className="card" style={{ height: 320 }} />;
+  if (!review || !groups)
+    return (
+      <div className="card" role="status" aria-label="Loading the filled form">
+        <div className="card-head">
+          <div className="row" style={{ gap: 14 }}>
+            <Skel w={44} h={44} r={12} />
+            <div className="stack" style={{ gap: 8 }}>
+              <Skel w={180} h={16} />
+              <Skel w={240} h={11} />
+            </div>
+          </div>
+        </div>
+        <div className="card-body stack" style={{ gap: 18 }}>
+          <div className="row" style={{ gap: 12 }}>
+            {[0, 1, 2].map((i) => (
+              <Skel key={i} w="33%" h={72} r={14} />
+            ))}
+          </div>
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="stack" style={{ gap: 8 }}>
+              <Skel w={`${30 + ((i * 19) % 30)}%`} h={11} />
+              <Skel h={40} r={12} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
 
   const changed = Object.keys(edits).filter((s) => {
     const f = review.fields.find((x) => x.selector === s);

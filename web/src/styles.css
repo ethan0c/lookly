@@ -32,6 +32,10 @@
 
 :root {
   color-scheme: light;
+  /* Motion: long, soft settles rather than snaps. */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in: cubic-bezier(0.55, 0, 0.75, 0.2);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --font: "Switzer", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --display: "Figtree Variable", "Switzer", system-ui, sans-serif;
   --serif: "Newsreader Variable", Georgia, serif;
@@ -260,6 +264,9 @@
   --info-text: var(--tint);
 }
 
+html {
+  scroll-behavior: smooth;
+}
 html,
 body,
 #root {
@@ -388,6 +395,7 @@ textarea {
 }
 
 .top-nav {
+  position: relative;
   display: flex;
   gap: 2px;
   margin: 0 auto;
@@ -409,20 +417,22 @@ textarea {
   font-size: 15.5px;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.3s var(--ease), color 0.3s var(--ease);
 }
 .nav-item:hover {
   background: var(--sunken);
 }
-.nav-item.on::after {
-  content: "";
+/* One underline for the whole bar, gliding to the page you open. */
+.nav-ink {
   position: absolute;
-  left: 14px;
-  right: 14px;
+  left: 0;
   bottom: 4px;
   height: 2px;
   border-radius: 2px;
   background: linear-gradient(90deg, var(--tint-2), var(--accent));
+  pointer-events: none;
+  z-index: 1;
+  transition: transform 0.55s var(--ease), width 0.55s var(--ease);
 }
 .nav-count {
   font-size: 11.5px;
@@ -475,7 +485,67 @@ textarea {
   border: 1px solid var(--line);
   box-shadow: var(--shadow-lg);
   z-index: 40;
-  animation: lk-up 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  transform-origin: top right;
+  animation: lk-menu 0.32s var(--ease) backwards;
+}
+@keyframes lk-menu {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+}
+.palette-item {
+  transition: background 0.2s var(--ease);
+}
+.sound-menu {
+  width: 300px;
+  padding: 6px;
+}
+.sound-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 12px;
+  border-radius: var(--r);
+  font-size: 14.5px;
+}
+.sound-row + .sound-row {
+  border-top: 1px solid var(--line);
+}
+.sound-row .faint {
+  font-size: 12.5px;
+}
+.range {
+  flex: 1;
+  appearance: none;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--line-2);
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  transition: transform 0.25s var(--spring);
+}
+.range::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+/* The sound icon breathes while the soundtrack plays. */
+.btn.playing svg {
+  color: var(--accent);
+  animation: lk-breathe 2.4s ease-in-out infinite;
+}
+@keyframes lk-breathe {
+  50% {
+    transform: scale(1.14);
+  }
 }
 .palette-item {
   display: flex;
@@ -598,7 +668,12 @@ textarea {
   display: block;
 }
 .scene-iris {
-  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.9s var(--ease);
+}
+.scene-par {
+  transform-box: view-box;
+  transform-origin: 720px 460px;
+  transition: transform 1.4s var(--ease);
 }
 .scene-blink {
   transform-box: fill-box;
@@ -625,6 +700,20 @@ textarea {
   font-weight: 500;
   letter-spacing: -0.035em;
   max-width: 860px;
+}
+.hero-title,
+.hero-sub,
+.hero-actions {
+  animation: lk-rise 1s var(--ease) backwards;
+}
+.hero-title .second {
+  animation: lk-rise 1s var(--ease) 0.12s backwards;
+}
+.hero-sub {
+  animation-delay: 0.22s;
+}
+.hero-actions {
+  animation-delay: 0.32s;
 }
 .hero-title .second {
   display: block;
@@ -735,7 +824,45 @@ textarea {
 @keyframes lk-up {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(14px);
+  }
+}
+/* Headlines come up out of a slight blur, like Cyera's, but once and quickly. */
+@keyframes lk-rise {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+    filter: blur(6px);
+  }
+}
+@keyframes lk-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes lk-grow {
+  from {
+    clip-path: inset(0 100% 0 0 round 99px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 99px);
+  }
+}
+/* A finished to-do: the tick fills, the row slides off and the list closes over it. */
+@keyframes lk-leave {
+  0% {
+    max-height: 96px;
+  }
+  45% {
+    opacity: 0;
+    transform: translateX(28px);
+    max-height: 96px;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(28px);
+    max-height: 0;
   }
 }
 @keyframes lk-pop {
@@ -771,17 +898,30 @@ textarea {
   }
 }
 .lk-up {
-  animation: lk-up 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation: lk-up 0.8s var(--ease) backwards;
 }
 .lk-lift {
-  transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.25s, border-color 0.2s;
+  transition: transform 0.5s var(--ease), box-shadow 0.5s var(--ease), border-color 0.3s var(--ease), background 0.3s var(--ease);
 }
 .lk-lift:hover {
-  transform: translateY(-3px);
+  transform: translateY(-4px);
   box-shadow: var(--lift);
 }
+.lk-lift:active {
+  transform: translateY(-1px) scale(0.995);
+  transition-duration: 0.15s;
+}
 .lk-pop {
-  animation: lk-pop 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: lk-pop 0.5s var(--spring);
+}
+/* Each page settles in when you open it. */
+.page-in {
+  animation: lk-fade 0.5s var(--ease) backwards;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.45s;
+  animation-timing-function: var(--ease);
 }
 .lk-out {
   animation: lk-out 0.26s ease-in forwards;
@@ -803,21 +943,34 @@ textarea {
   font-size: 14.5px;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.12s;
+  transition: background 0.3s var(--ease), border-color 0.3s var(--ease), color 0.3s var(--ease), box-shadow 0.4s var(--ease), transform 0.4s var(--ease);
 }
 .btn:hover {
   border-color: var(--line-strong);
 }
+.btn:not(.ghost):not(.icon):hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -8px rgba(20, 20, 40, 0.35);
+}
 .btn:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.96);
+  box-shadow: none;
+  transition-duration: 0.1s;
 }
 .btn svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.6;
-  transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: transform 0.45s var(--ease);
 }
-.btn:hover:not(:disabled) svg.lucide-arrow-right {
+.btn.icon:hover:not(:disabled) svg {
+  transform: scale(1.1);
+}
+.btn.icon:hover:not(:disabled) svg.i-refresh-cw,
+.btn:hover:not(:disabled) svg.i-refresh-cw {
+  transform: rotate(90deg);
+}
+.btn:hover:not(:disabled) svg.i-arrow-right {
   transform: translateX(3px);
 }
 .btn.primary {
@@ -949,7 +1102,7 @@ textarea {
   background: var(--line-2);
   border: 0;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.3s var(--ease);
   flex: none;
 }
 .switch::after {
@@ -962,7 +1115,13 @@ textarea {
   border-radius: 50%;
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s;
+  transition: transform 0.4s var(--spring), width 0.2s var(--ease);
+}
+.switch:active::after {
+  width: 20px;
+}
+.switch.on:active::after {
+  transform: translateX(10px);
 }
 .switch.on {
   background: var(--accent);
@@ -1028,6 +1187,7 @@ textarea {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
+  transition: border-color 0.3s var(--ease), box-shadow 0.5s var(--ease), background 0.3s var(--ease);
 }
 .card.soft {
   background: var(--sunken);
@@ -1282,7 +1442,13 @@ table.t {
 }
 .t tbody tr {
   cursor: pointer;
-  transition: background 0.08s;
+  transition: background 0.25s var(--ease);
+}
+.t tbody tr .co-logo {
+  transition: transform 0.45s var(--spring);
+}
+.t tbody tr:hover .co-logo {
+  transform: scale(1.08) rotate(-3deg);
 }
 .t tbody tr:hover {
   background: var(--surface-2);
@@ -1535,7 +1701,8 @@ table.t {
   border-radius: 8px;
   background: var(--c);
   min-width: 4px;
-  transition: width 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: width 0.8s var(--ease);
+  animation: lk-grow 1.1s var(--ease) 0.2s backwards;
 }
 .funnel-n {
   text-align: right;
@@ -2150,7 +2317,12 @@ table.t {
   align-items: center;
   gap: 4px;
   border-radius: var(--r);
-  transition: background 0.15s;
+  transition: background 0.3s var(--ease);
+}
+.todo.leaving {
+  overflow: hidden;
+  pointer-events: none;
+  animation: lk-leave 0.42s var(--ease) forwards;
 }
 .todo:hover {
   background: var(--surface-2);
@@ -2170,7 +2342,7 @@ table.t {
   place-items: center;
   cursor: pointer;
   color: transparent;
-  transition: border-color 0.15s, background 0.15s, color 0.15s, transform 0.12s;
+  transition: border-color 0.3s var(--ease), background 0.3s var(--ease), color 0.3s var(--ease), transform 0.35s var(--spring);
 }
 .todo-check svg {
   width: 14px;
@@ -2180,14 +2352,16 @@ table.t {
 .todo-check:hover {
   border-color: var(--s-offer);
   color: var(--s-offer);
+  transform: scale(1.08);
 }
 .todo-check:active {
   transform: scale(0.9);
 }
-.todo.lk-out .todo-check {
+.todo.leaving .todo-check {
   background: var(--pop);
   border-color: var(--pop);
   color: var(--night);
+  animation: lk-pop 0.4s var(--spring);
 }
 .todo-main {
   flex: 1;
@@ -2279,7 +2453,19 @@ table.t {
   background: var(--surface-2);
   border: 1px solid var(--line);
   min-height: 92px;
+  animation: lk-up 0.7s var(--ease) backwards;
+  transition: transform 0.45s var(--ease), border-color 0.3s var(--ease);
 }
+.week-day:hover {
+  transform: translateY(-3px);
+  border-color: var(--line-strong);
+}
+.week-day:nth-child(2) { animation-delay: 0.04s; }
+.week-day:nth-child(3) { animation-delay: 0.08s; }
+.week-day:nth-child(4) { animation-delay: 0.12s; }
+.week-day:nth-child(5) { animation-delay: 0.16s; }
+.week-day:nth-child(6) { animation-delay: 0.2s; }
+.week-day:nth-child(7) { animation-delay: 0.24s; }
 .week-day.now {
   background: var(--night);
   border-color: var(--night);
@@ -2345,7 +2531,8 @@ table.t {
   min-width: 6px;
   border-radius: 99px;
   background: var(--accent);
-  transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition: width 0.8s var(--ease);
+  animation: lk-grow 1.1s var(--ease) 0.3s backwards;
 }
 .reach-n {
   text-align: right;
@@ -2457,5 +2644,8 @@ table.t {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }

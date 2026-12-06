@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
-import { ArrowRight, Check, RefreshCw } from "lucide-react";
+import { ArrowRight, Check, RefreshCw } from "../icons";
 import type { Application } from "../api";
 import { CoLogo, domainOf, Gem, gemOfStage, Scene, useCountUp, type GemKind } from "../art";
-import { ago, fmtDate, navigate, STAGES, STAGE_LABEL, useToast } from "../ui";
+import { ago, fmtDate, navigate, Skel, SkelRows, STAGES, STAGE_LABEL, useToast } from "../ui";
 import { sound } from "../sound";
 
 const DAY = 86_400_000;
@@ -147,7 +147,7 @@ export function Glance({ t }: { t: TodayData }) {
   return (
     <>
       <div className="glance">
-        <NextInterview app={t.next} />
+        <NextInterview app={t.next} loaded={t.loaded} />
         <Stat label="Sent" value={t.loaded ? t.total : undefined} gem="applied" foot={`${t.sentThisWeek} this week`} to="/applications" delay={0.06} />
         <Stat label="Offers" value={t.loaded ? t.offers : undefined} gem="offer" foot={t.offers ? "Open the offer" : "None yet"} to="/applications?reached=offer" delay={0.12} />
       </div>
@@ -162,8 +162,19 @@ export function Glance({ t }: { t: TodayData }) {
   );
 }
 
-function NextInterview({ app }: { app: Application | null }) {
+function NextInterview({ app, loaded }: { app: Application | null; loaded: boolean }) {
   const open = () => navigate(app ? `/applications?open=${app.id}` : "/applications?reached=interview");
+  if (!loaded)
+    return (
+      <div className="next-card lk-up" role="status" aria-label="Loading">
+        <Skel w={48} h={48} r={12} className="on-night" />
+        <div className="grow stack" style={{ gap: 10 }}>
+          <Skel w={110} h={11} className="on-night" />
+          <Skel w="46%" h={26} className="on-night" />
+          <Skel w="62%" h={12} className="on-night" />
+        </div>
+      </div>
+    );
   if (!app)
     return (
       <button className="next-card lk-up lk-lift" onClick={open}>
@@ -197,12 +208,12 @@ function Stat({ label, value, gem, foot, to, delay }: { label: string; value: nu
   return (
     <button className="card stat lk-up lk-lift" style={{ animationDelay: `${delay}s` }} onClick={() => navigate(to)}>
       <div className="row between" style={{ alignItems: "flex-start" }}>
-        <span className="stat-n num">{shown ?? "–"}</span>
+        {shown === undefined ? <Skel w={132} h={58} r={12} style={{ margin: "6px 0" }} /> : <span className="stat-n num">{shown}</span>}
         <Gem kind={gem} size={36} />
       </div>
       <div className="row between">
         <span className="stat-label">{label}</span>
-        <span className="stat-foot">{foot}</span>
+        {value === undefined ? <Skel w={70} h={22} r={99} /> : <span className="stat-foot">{foot}</span>}
       </div>
     </button>
   );
@@ -237,6 +248,7 @@ function TodoList({ t }: { t: TodayData }) {
         </div>
       </div>
       <div className="todo-list">
+        {!t.loaded && <SkelRows n={6} className="skel-row todo-skel" />}
         {t.loaded && !t.todos.length && (
           <div className="empty" style={{ padding: "36px 20px" }}>
             <h3>Nothing waiting on you</h3>
@@ -321,7 +333,16 @@ function Reached({ t }: { t: TodayData }) {
         <div className="card-title">How far they got</div>
       </div>
       <div className="card-body reach">
-        {t.reached.map((r) => (
+        {!t.loaded &&
+          STAGES.slice(0, 5).map((st, i) => (
+            <div key={st} className="reach-row" aria-hidden>
+              <Skel w={22} h={22} r={7} />
+              <Skel w={70 + ((i * 13) % 20)} h={11} />
+              <Skel h={10} r={99} />
+              <Skel w={24} h={16} />
+            </div>
+          ))}
+        {t.loaded && t.reached.map((r) => (
           <button key={r.stage} className="reach-row" onClick={() => navigate(`/applications?reached=${r.stage}`)}>
             <Gem kind={gemOfStage(r.stage)} size={22} />
             <span className="reach-label">{STAGE_LABEL[r.stage]}</span>

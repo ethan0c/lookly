@@ -15,7 +15,7 @@ import { DATA_DIR, DATABASE_URL, HOSTED, SYNC } from "./config.js";
  * every other value follows from the latest event that says something.
  */
 export const STATUSES = [
-  "applied", "review", "action", "assessment", "assessment_done", "recruiter", "interview", "interview_scheduled", "interview_done",
+  "applied", "review", "action", "assessment", "assessment_done", "assessment_expired", "recruiter", "interview", "interview_scheduled", "interview_done",
   "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejected", "withdrawn", "closed",
 ] as const;
 export type Status = (typeof STATUSES)[number];
@@ -23,7 +23,7 @@ export type Status = (typeof STATUSES)[number];
 export const STAGES = ["application", "assessment", "interview", "final", "offer"] as const;
 export type Stage = (typeof STAGES)[number];
 export const EVENT_KINDS = [
-  "applied", "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "recruiter", "interview", "interview_scheduled",
+  "applied", "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "assessment_expired", "recruiter", "interview", "interview_scheduled",
   "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed",
   "withdrawal", "note", "status", "merged",
 ] as const;

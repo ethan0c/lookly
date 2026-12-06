@@ -2,12 +2,13 @@
  * The record: applications, what happened to each, and the email inbox that feeds it.
  */
 import { getSetting, one, q, setSetting, tx, OPEN, STAGES, STATUSES, type Application, type Compensation, type Db, type Employment, type Event, type EventKind, type InboxItem, type Stage, type Status } from "./db.js";
-import { companyKey, canonicalCompany, type Extraction, type Kind, type Known } from "./classify.js";
+import { companyKey, canonicalCompany, placeKey, roleKey, type Extraction, type Kind, type Known } from "./classify.js";
 
 const STATUS_OF: Partial<Record<EventKind, Status>> = {
   action: "action",
   assessment: "assessment",
   assessment_done: "assessment_done",
+  assessment_expired: "assessment_expired",
   interview: "interview",
   interview_scheduled: "interview_scheduled",
   interview_rescheduled: "interview_scheduled",
@@ -25,6 +26,7 @@ const STAGE_OF: Partial<Record<EventKind, Stage>> = {
   assessment: "assessment",
   assessment_reminder: "assessment",
   assessment_done: "assessment",
+  assessment_expired: "assessment",
   interview: "interview",
   interview_scheduled: "interview",
   interview_rescheduled: "interview",
@@ -52,7 +54,9 @@ export function standing(events: Pick<Event, "kind" | "at">[]): { status: Status
     const s = STAGE_OF[e.kind];
     if (s && rank(s) > rank(stage)) stage = s;
   }
-  const said = inOrder.filter((e) => tells(e.kind)).at(-1);
+  // An assessment on record as completed did not expire, whatever a later notice says.
+  const done = inOrder.some((e) => e.kind === "assessment_done");
+  const said = inOrder.filter((e) => tells(e.kind) && !(done && e.kind === "assessment_expired")).at(-1);
   const status: Status = said ? (STATUS_OF[said.kind] ?? "applied") : inOrder.some((e) => e.kind === "recruiter") ? "recruiter" : "applied";
   return { status, stage };
 }
@@ -131,7 +135,7 @@ export async function getApplication(id: number): Promise<(Application & { timel
 }
 
 export async function known(d?: Db): Promise<Known[]> {
-  const sql = "SELECT id, company, role, job_id, applied_at, also_known FROM applications";
+  const sql = "SELECT id, company, role, job_id, applied_at, also_known, location FROM applications";
   return d ? d.query<Known>(sql) : q<Known>(sql);
 }
 
@@ -207,6 +211,27 @@ export async function restand(appId: number, d?: Db): Promise<void> {
   await run("UPDATE applications SET status = ?, stage = ?, updated_at = COALESCE(?, updated_at) WHERE id = ?", [status, stage, last?.slice(0, 10) ?? null, appId]);
 }
 
+/**
+ * Marks assessments whose stated deadline has passed with no completion on record. Only a deadline an
+ * email gave counts: an invitation with no date is never assumed to have lapsed. A status the person
+ * set by hand is left alone, and a completion email that turns up later still wins.
+ */
+export async function sweepExpired(today = new Date().toISOString().slice(0, 10)): Promise<number> {
+  const due = await q<{ id: number; deadline: string }>(
+    `SELECT a.id, MAX(e.occurs_at) AS deadline FROM applications a JOIN events e ON e.application_id = a.id
+     WHERE a.status = 'assessment' AND a.status_locked = 0 AND e.kind IN ('assessment', 'assessment_reminder') AND e.occurs_at IS NOT NULL
+     GROUP BY a.id HAVING MAX(e.occurs_at) < ?`,
+    [today],
+  );
+  for (const a of due) {
+    // Dated the day after the deadline, so it sorts after the invitation and before anything that came later.
+    const at = new Date(Date.parse(`${a.deadline.slice(0, 10)}T00:00:00Z`) + 86_400_000).toISOString();
+    await addEvent(a.id, { kind: "assessment_expired", at, detail: `the deadline (${a.deadline.slice(0, 10)}) passed with no completion on record` });
+    await restand(a.id);
+  }
+  return due.length;
+}
+
 /** Puts an email's event on an application and moves its status. */
 export async function recordMail(appId: number, kind: Kind, mail: { id: string; subject: string; from: string; receivedAt: number; threadId?: string | null }, d?: Db, extra: EventExtra = {}): Promise<boolean> {
   const run = d ? d.query.bind(d) : q;
@@ -254,7 +279,7 @@ const list = (json: string | null): string[] => {
  * fields are filled from it, and its title and job id are remembered so later mail still finds the
  * kept application.
  */
-export async function mergeApplications(keepId: number, dropId: number): Promise<{ ok: boolean; error?: string }> {
+export async function mergeApplications(keepId: number, dropId: number, by: "you" | "auto" = "you"): Promise<{ ok: boolean; error?: string }> {
   if (keepId === dropId) return { ok: false, error: "Choose a different application to merge." };
   return tx(async (d) => {
     const keep = (await d.query<Application>("SELECT * FROM applications WHERE id = ? FOR UPDATE", [keepId]))[0];
@@ -271,12 +296,46 @@ export async function mergeApplications(keepId: number, dropId: number): Promise
     const notes = [keep.notes, drop.notes].filter(Boolean).join("\n\n") || null;
     await d.query(`UPDATE applications SET also_known = ?, notes = ?, starred = ?${sets.map((k) => `, ${k} = ?`).join("")}${earliest ? ", applied_at = ?" : ""} WHERE id = ?`, [JSON.stringify(names), notes, Math.max(keep.starred, drop.starred), ...sets.map((k) => drop[k]), ...(earliest ? [earliest] : []), keepId]);
     await d.query("DELETE FROM applications WHERE id = ?", [dropId]);
-    await addEvent(keepId, { kind: "merged", at: new Date().toISOString(), detail: `merged with ${drop.company} · ${drop.role}` }, d);
+    await addEvent(keepId, { kind: "merged", at: new Date().toISOString(), detail: `${by === "auto" ? "merged automatically (same company, title and place)" : "merged"} with ${drop.company} · ${drop.role}` }, d);
     await restand(keepId, d);
     const n = Number((await d.query<{ value: string }>("SELECT value FROM settings WHERE key = 'mergedCount'"))[0]?.value ?? 0);
     await d.query("INSERT INTO settings (key, value) VALUES ('mergedCount', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", [String(n + 1)]);
     return { ok: true };
   });
+}
+
+/**
+ * Merges applications that are plainly one: the same company, the same title, the same place, the same
+ * hiring cycle, and no two different requisition numbers. A place or number only one of them has does
+ * not set them apart; two different ones do. The one with the most history is kept.
+ */
+export async function mergeDuplicates(): Promise<number> {
+  const apps = await q<Application & { n: number }>("SELECT a.*, (SELECT COUNT(*)::int FROM events e WHERE e.application_id = a.id) AS n FROM applications a ORDER BY a.id");
+  const groups = new Map<string, (Application & { n: number })[]>();
+  for (const a of apps) {
+    const key = `${companyKey(canonicalCompany(a.company))}|${roleKey(a.role)}`;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  const differ = (x: string | null, y: string | null) => !!x && !!y && x !== y;
+  const one = (x: Application, y: Application) =>
+    !differ(x.job_id?.toLowerCase() ?? null, y.job_id?.toLowerCase() ?? null) && !differ(placeKey(x.location) || null, placeKey(y.location) || null) && !differ(cycleOf(x.applied_at), cycleOf(y.applied_at));
+  let merged = 0;
+  for (const group of groups.values()) {
+    const left = [...group].sort((x, y) => y.n - x.n || x.id - y.id);
+    while (left.length > 1) {
+      const keep = left.shift()!;
+      for (const other of [...left]) {
+        // Compared against what the kept one has taken on so far, so a chain of merges cannot join two different places.
+        const now = (await q<Application>("SELECT * FROM applications WHERE id = ?", [keep.id]))[0];
+        if (!now || !one(now, other)) continue;
+        if ((await mergeApplications(keep.id, other.id, "auto")).ok) {
+          left.splice(left.indexOf(other), 1);
+          merged++;
+        }
+      }
+    }
+  }
+  return merged;
 }
 
 /** Writes an email's row. Mail that is not about an application keeps its sender and the reason only: its subject and preview are not retained. */

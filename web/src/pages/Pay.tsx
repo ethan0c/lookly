@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { ExternalLink, Plus, Search, Trash2 } from "lucide-react";
+import { ExternalLink, Plus, Search, Trash2 } from "../icons";
 import { api, useData, type CompData, type Compensation, type Employment } from "../api";
-import { fmtDate, TYPE_LABEL, useToast } from "../ui";
+import { fmtDate, SkelTable, TYPE_LABEL, useToast } from "../ui";
 
 const usd = (n: number | null, c = "USD") => (n === null ? <span className="faint">—</span> : `${c === "USD" ? "$" : `${c} `}${Math.round(n * 100) / 100 >= 1000 ? Math.round(n).toLocaleString() : Math.round(n * 100) / 100}`);
 const TYPES: Employment[] = ["internship", "full_time", "contract"];
@@ -153,6 +153,7 @@ export function PayPage() {
                   </tr>
                 </thead>
                 <tbody>
+                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [120, 130, 60, 60, 60, 64, 36, 80, 90, 60, 60, 20] : [120, 130, 56, 36, 80, 90, 60, 60, 20]} />}
                   {rows.map((c) => (
                     <tr key={c.id} style={{ cursor: "default" }}>
                       <td>
@@ -198,7 +199,7 @@ export function PayPage() {
                       </td>
                     </tr>
                   ))}
-                  {!rows.length && (
+                  {data && !rows.length && (
                     <tr style={{ cursor: "default" }}>
                       <td colSpan={12} className="faint">
                         No figures yet.
@@ -226,6 +227,7 @@ export function PayPage() {
         <div className="table-wrap">
           <table className="t" style={{ fontSize: 13 }}>
             <tbody>
+              {!data && <SkelTable rows={4} cols={[110, 160, 70, 140]} />}
               {missing.map((m) => (
                 <tr key={`${m.company}|${m.type}`} style={{ cursor: "default" }}>
                   <td>

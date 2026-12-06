@@ -13,7 +13,7 @@ import { q } from "./db.js";
 import { readXlsx } from "./importer.js";
 import { toXlsx, workbook } from "./export.js";
 import { audit, PASSES, resortInbox } from "./sync.js";
-import { deleteData, listApplications, mergeApplications } from "./tracker.js";
+import { deleteData, listApplications, mergeApplications, mergeDuplicates, sweepExpired } from "./tracker.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "applied", at: "2026-10-01" }, { kind: "assessment", at: "2026-10-05" }, { kind: "rejection", at: "2026-10-20" }]), { status: "rejected", stage: "assessment" });
@@ -302,4 +302,53 @@ test("sorting the inbox files what can now be filed and leaves the rest", async 
   assert.deepEqual([r.scanned, r.updated, r.pending], [2, 1, 1]);
   assert.deepEqual((await pendingInbox()).map((m) => m.gmail_id), ["odd"]);
   assert.equal((await getApplication((await known())[0]!.id))?.status, "rejected");
+});
+
+test("an assessment whose stated deadline passed is marked expired and leaves the outstanding count", async () => {
+  await useMemoryDb();
+  const out = tally();
+  const invite = (co: string, id: string, due: string | null) => place(letter(id, "2026-09-10"), out, { x: read({ company: co, job_title: "Software Engineer Intern", classification: "assessment_invitation", event_date: due }) });
+  await invite("Lapsed", "a", "2026-09-17");
+  await invite("Undated", "b", null);
+  await invite("Finished", "c", "2026-09-17");
+  await place(letter("d", "2026-09-15"), out, { x: read({ company: "Finished", job_title: "Software Engineer Intern", classification: "assessment_completed" }) });
+  await invite("Upcoming", "e", "2026-09-30");
+  assert.equal(await sweepExpired("2026-09-20"), 1);
+  assert.equal(await sweepExpired("2026-09-20"), 0);
+  const by = Object.fromEntries((await listApplications()).map((a) => [a.company, `${a.status}/${a.stage}`]));
+  assert.deepEqual(by, { Lapsed: "assessment_expired/assessment", Undated: "assessment/assessment", Finished: "assessment_done/assessment", Upcoming: "assessment/assessment" });
+  assert.equal((await stats()).metrics.outstanding, 3);
+  // A completion email that turns up afterwards still wins.
+  await place(letter("f", "2026-09-16"), out, { x: read({ company: "Lapsed", job_title: "Software Engineer Intern", classification: "assessment_completed" }) });
+  assert.equal((await listApplications()).find((a) => a.company === "Lapsed")?.status, "assessment_done");
+});
+
+test("the same job at the same company and place is one application; another place, number or year is not", async () => {
+  await useMemoryDb();
+  const add = (company: string, role: string, over: object = {}) => createApplication({ company, role, applied_at: "2026-09-01", ...over });
+  const a = await add("Stripe", "Software Engineer Intern", { location: "New York, NY" });
+  await add("Stripe Careers", "Software Engineering Internship, Summer 2027", { location: "New York" });
+  await add("Stripe", "Software Engineer Intern", { job_id: "R123" });
+  await add("Stripe", "Software Engineer Intern", { location: "Seattle, WA" });
+  await add("Stripe", "Software Engineer Intern", { location: "New York, NY", applied_at: "2025-09-01" });
+  await add("Stripe", "Product Manager Intern", { location: "New York, NY" });
+  await add("Block", "Software Engineer Intern", { job_id: "A1" });
+  await add("Block", "Software Engineer Intern", { job_id: "B2" });
+  await recordMail(a, "interview", { id: "m1", subject: "s", from: "x@stripe.com", receivedAt: Date.parse("2026-09-10") });
+  assert.equal(await mergeDuplicates(), 2);
+  assert.equal(await mergeDuplicates(), 0);
+  const left = (await listApplications()).map((x) => `${x.company}|${x.role}|${x.location}|${x.job_id}|${x.applied_at}`).sort();
+  assert.deepEqual(left, [
+    "Block|Software Engineer Intern|null|A1|2026-09-01",
+    "Block|Software Engineer Intern|null|B2|2026-09-01",
+    "Stripe|Product Manager Intern|New York, NY|null|2026-09-01",
+    "Stripe|Software Engineer Intern|New York, NY|R123|2026-09-01",
+    "Stripe|Software Engineer Intern|New York, NY|null|2025-09-01",
+    "Stripe|Software Engineer Intern|Seattle, WA|null|2026-09-01",
+  ]);
+  // An email naming the place goes to the application in that place.
+  const out = tally();
+  await place(letter("m2", "2026-09-20"), out, { x: read({ company: "Stripe", job_title: "Software Engineer Intern", location: "Seattle", classification: "interview_invitation" }) });
+  assert.equal((await listApplications()).find((x) => x.location === "Seattle, WA")?.status, "interview");
+  assert.equal(out.pending, 0);
 });

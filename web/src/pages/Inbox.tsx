@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Check, CheckCheck, ExternalLink, EyeOff, Sparkles } from "lucide-react";
+import { Check, CheckCheck, ExternalLink, EyeOff, Sparkles } from "../icons";
 import { api, sortInbox, useData, type Application, type InboxItem, type Kind } from "../api";
-import { ago, EVENT, Monogram, useToast } from "../ui";
+import { ago, EVENT, Monogram, SkelRows, useToast } from "../ui";
 import { domainOf } from "../art";
 import { sound } from "../sound";
 
-const KINDS: Kind[] = ["confirmation", "action", "recruiter", "assessment", "assessment_reminder", "assessment_done", "interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal"];
+const KINDS: Kind[] = ["confirmation", "action", "recruiter", "assessment", "assessment_reminder", "assessment_done", "assessment_expired", "interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal"];
 
 export function InboxPage({ onChange }: { onChange: () => void }) {
   const { data, reload } = useData<InboxItem[]>("/api/inbox");
@@ -45,6 +45,7 @@ export function InboxPage({ onChange }: { onChange: () => void }) {
         </div>
       </div>
       <div className="card">
+        {!data && <SkelRows n={5} logo={36} className="skel-row inbox-skel" />}
         {data && data.length === 0 && (
           <div className="empty">
             <CheckCheck />

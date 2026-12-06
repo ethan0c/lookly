@@ -55,6 +55,7 @@ Classification, one of:
 - assessment_invitation: the person is asked to take a test, coding challenge, video assessment or take-home.
 - assessment_reminder: a reminder about an assessment already sent.
 - assessment_completed: the employer or the platform confirms the assessment was submitted.
+- assessment_expired: the assessment's deadline passed, or its link or invitation expired, without it being taken. If the same email also says the application is closed as a result, use rejection.
 - recruiter_outreach: a recruiter writes personally about a specific role, before any interview is arranged.
 - interview_invitation: the person is asked to interview or to give availability.
 - interview_scheduled: an interview has a set date and time (a confirmation or calendar notice).

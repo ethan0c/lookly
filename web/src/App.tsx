@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { ArrowRight, Check, LogOut, Moon, Music, RefreshCw, Settings as Cog, Sun, Volume2, VolumeX } from "lucide-react";
+import { ArrowRight, Check, LogOut, Moon, Music, RefreshCw, Settings as Cog, Sun, Volume2, VolumeX } from "./icons";
 import { api, syncAll, useData, type AppState } from "./api";
 import { ago, EVENT, navigate, ToastHost, useLocation, useToast } from "./ui";
 import { Logo } from "./art";

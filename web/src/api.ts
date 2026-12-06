@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Status = "applied" | "review" | "action" | "assessment" | "assessment_done" | "recruiter" | "interview" | "interview_scheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejected" | "withdrawn" | "closed";
+export type Status = "applied" | "review" | "action" | "assessment" | "assessment_done" | "assessment_expired" | "recruiter" | "interview" | "interview_scheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejected" | "withdrawn" | "closed";
 export type Stage = "application" | "assessment" | "interview" | "final" | "offer";
-export type Kind = "confirmation" | "action" | "assessment" | "assessment_reminder" | "assessment_done" | "recruiter" | "interview" | "interview_scheduled" | "interview_rescheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejection" | "closed" | "withdrawal";
+export type Kind = "confirmation" | "action" | "assessment" | "assessment_reminder" | "assessment_done" | "assessment_expired" | "recruiter" | "interview" | "interview_scheduled" | "interview_rescheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejection" | "closed" | "withdrawal";
 export type Employment = "internship" | "full_time" | "contract" | "part_time" | "other";
 export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string };
 

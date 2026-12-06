@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { CircleAlert, CircleCheck, ExternalLink, ScanSearch, Undo2 } from "lucide-react";
+import { CircleAlert, CircleCheck, ExternalLink, ScanSearch, Undo2 } from "../icons";
 import { api, useData, verifyAll, type AppState, type Audit } from "../api";
-import { ago, fmtDate, navigate, useToast } from "../ui";
+import { ago, fmtDate, navigate, Skel, SkelTable, useToast } from "../ui";
 
 const full = { month: "short", day: "numeric", year: "numeric" } as const;
 
@@ -70,7 +70,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
       </div>
       <div className="grid g-kpi" style={{ marginTop: 14 }}>
         <Figure label="Applications identified" value={a?.applicationsFromEmail} foot={a ? `${a.applications} on record in all` : ""} />
-        <Figure label="Duplicates merged" value={a?.merged} foot="Merged by you" />
+        <Figure label="Duplicates merged" value={a?.merged} foot="By you, or automatically when identical" />
         <Figure label="Read by the AI reader" value={a?.readByAi} foot={a?.model ?? "Rules only"} />
         <Figure label="Last complete sync" value={a ? ago(a.lastGoodSync) : undefined} foot={a ? `From ${a.range.from ? fmtDate(a.range.from, full) : "the start of the mailbox"}` : ""} />
         <Figure label="Last verification" value={a ? ago(a.verifiedAt) : undefined} foot="Assessments, interviews, rejections" />
@@ -112,6 +112,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
               </tr>
             </thead>
             <tbody>
+              {!a && <SkelTable rows={5} cols={[90, 60, 40, 40, 40, 40, 40, 40, 40, 40]} />}
               {a?.runs.map((r) => (
                 <tr key={r.id} style={{ cursor: "default" }}>
                   <td>
@@ -157,10 +158,10 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
 
 function Figure({ label, value, foot }: { label: string; value: number | string | undefined; foot?: string }) {
   return (
-    <div className="card kpi">
+    <div className="card soft kpi">
+      {value === undefined ? <Skel w={84} h={40} r={10} style={{ margin: "5px 0 7px" }} /> : <div className="kpi-value num">{value}</div>}
       <div className="kpi-label">{label}</div>
-      <div className="kpi-value num">{value ?? "–"}</div>
-      {foot && <div className="kpi-foot">{foot}</div>}
+      {value === undefined ? <Skel w="80%" h={10} style={{ marginTop: 10 }} /> : foot && <div className="kpi-foot">{foot}</div>}
     </div>
   );
 }

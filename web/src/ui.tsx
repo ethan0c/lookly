@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type LucideIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type Icon } from "./icons";
 import type { Employment, Pay, Stage, Status } from "./api";
 import { CoLogo } from "./art";
 import { sound } from "./sound";
@@ -17,6 +17,7 @@ export const STATUS: Record<Status, { label: string; color: string }> = {
   withdrawn: { label: "Withdrawn", color: "var(--s-withdrawn)" },
   review: { label: "Under review", color: "var(--s-applied)" },
   assessment_done: { label: "Assessment completed", color: "var(--s-assessment)" },
+  assessment_expired: { label: "Assessment expired", color: "var(--s-closed)" },
   recruiter: { label: "Recruiter contact", color: "var(--s-action)" },
   interview_scheduled: { label: "Interview scheduled", color: "var(--s-interview)" },
   interview_done: { label: "Interview completed", color: "var(--s-interview)" },
@@ -25,7 +26,7 @@ export const STATUS: Record<Status, { label: string; color: string }> = {
   offer_declined: { label: "Offer declined", color: "var(--s-closed)" },
   offer_expired: { label: "Offer expired", color: "var(--s-closed)" },
 };
-export const STATUS_ORDER: Status[] = ["applied", "review", "action", "recruiter", "assessment", "assessment_done", "interview", "interview_scheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejected", "withdrawn", "closed"];
+export const STATUS_ORDER: Status[] = ["applied", "review", "action", "recruiter", "assessment", "assessment_done", "interview", "interview_scheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "assessment_expired", "rejected", "withdrawn", "closed"];
 /** Statuses that still wait on the employer or on you. */
 export const OPEN: Status[] = ["applied", "review", "action", "recruiter", "assessment", "assessment_done", "interview", "interview_scheduled", "interview_done", "final_round", "offer"];
 export const STAGES: Stage[] = ["application", "assessment", "interview", "final", "offer"];
@@ -41,7 +42,7 @@ export function fmtPay(p: Pay | null | undefined): string {
 }
 export const pct = (n: number) => `${n > 0 && n < 0.1 ? (n * 100).toFixed(1) : Math.round(n * 100)}%`;
 
-export const EVENT: Record<string, { label: string; icon: LucideIcon; color: string }> = {
+export const EVENT: Record<string, { label: string; icon: Icon; color: string }> = {
   applied: { label: "Applied", icon: Send, color: "var(--text-2)" },
   confirmation: { label: "Application received", icon: FileCheck2, color: "var(--text-2)" },
   assessment: { label: "Assessment invite", icon: ClipboardList, color: "var(--s-assessment)" },
@@ -49,6 +50,7 @@ export const EVENT: Record<string, { label: string; icon: LucideIcon; color: str
   offer: { label: "Offer", icon: Sparkles, color: "var(--s-offer)" },
   assessment_reminder: { label: "Assessment reminder", icon: ClipboardList, color: "var(--text-2)" },
   assessment_done: { label: "Assessment completed", icon: ClipboardCheck, color: "var(--s-assessment)" },
+  assessment_expired: { label: "Assessment expired", icon: ClipboardList, color: "var(--text-2)" },
   recruiter: { label: "Recruiter wrote", icon: UserRound, color: "var(--s-action)" },
   interview_scheduled: { label: "Interview scheduled", icon: CalendarCheck, color: "var(--s-interview)" },
   interview_rescheduled: { label: "Interview rescheduled", icon: CalendarCheck, color: "var(--s-interview)" },
@@ -82,7 +84,7 @@ export function Pill({ status }: { status: Status }) {
 
 export function StageTrack({ stage, status }: { stage: Stage; status: Status }) {
   const at = STAGES.indexOf(stage);
-  const color = status === "rejected" ? "var(--s-rejected)" : ["closed", "withdrawn", "offer_declined", "offer_expired"].includes(status) ? "var(--s-closed)" : STAGE_COLOR[stage];
+  const color = status === "rejected" ? "var(--s-rejected)" : ["closed", "withdrawn", "offer_declined", "offer_expired", "assessment_expired"].includes(status) ? "var(--s-closed)" : STAGE_COLOR[stage];
   return (
     <span className="stage-track" title={`Furthest stage: ${STAGE_LABEL[stage]}`} aria-label={`Furthest stage: ${STAGE_LABEL[stage]}`} style={{ ["--c" as string]: color }}>
       {STAGES.map((s, i) => (
@@ -93,6 +95,71 @@ export function StageTrack({ stage, status }: { stage: Stage; status: Status }) 
 }
 
 /** The company's logo, or its initials on a tile. */
+/* ── skeletons: the shape of what is loading, shimmering ─── */
+
+export function Skel({ w = "100%", h = 12, r, className = "", style }: { w?: number | string; h?: number | string; r?: number | string; className?: string; style?: CSSProperties }) {
+  return <span className={`skel ${className}`} style={{ width: w, height: h, borderRadius: r, ...style }} aria-hidden />;
+}
+
+/** Placeholder list rows: a logo, two lines of text and a chip. */
+export function SkelRows({ n = 5, logo = 36, chip = true, className = "skel-row" }: { n?: number; logo?: number | false; chip?: boolean; className?: string }) {
+  return (
+    <div className="skel-rows" role="status" aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className={className} style={{ animationDelay: `${i * 0.06}s` }}>
+          {logo !== false && <Skel w={logo} h={logo} r={10} />}
+          <span className="grow stack" style={{ gap: 8 }}>
+            <Skel w={`${46 + ((i * 17) % 30)}%`} h={13} />
+            <Skel w={`${28 + ((i * 23) % 26)}%`} h={10} />
+          </span>
+          {chip && <Skel w={76} h={22} r={99} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** A placeholder column chart. */
+export function SkelColumns({ n = 16, h = 180 }: { n?: number; h?: number }) {
+  return (
+    <div className="skel-cols" style={{ height: h }} role="status" aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => (
+        <Skel key={i} h={`${28 + ((i * 37) % 60)}%`} r={6} style={{ animationDelay: `${i * 0.03}s` }} />
+      ))}
+    </div>
+  );
+}
+
+/** Placeholder horizontal bars with a label and a number, as in a ranked list or a funnel. */
+export function SkelBars({ n = 5 }: { n?: number }) {
+  return (
+    <div className="stack" style={{ gap: 14 }} role="status" aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => (
+        <div key={i} className="skel-bar-row">
+          <Skel w={`${60 + ((i * 29) % 35)}%`} h={11} />
+          <Skel w={`${92 - i * 14}%`} h={12} r={99} />
+          <Skel w={28} h={14} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Placeholder table rows, one block per column. */
+export function SkelTable({ rows = 8, cols }: { rows?: number; cols: (number | string)[] }) {
+  return (
+    <>
+      {Array.from({ length: rows }, (_, i) => (
+        <tr key={i} className="skel-tr" aria-hidden>
+          {cols.map((w, j) => (
+            <td key={j}>{j === 0 ? <span className="row" style={{ gap: 12 }}><Skel w={32} h={32} r={9} /><Skel w={w} h={12} /></span> : <Skel w={w} h={12} />}</td>
+          ))}
+        </tr>
+      ))}
+    </>
+  );
+}
+
 export function Monogram({ name, domain, size = 32 }: { name: string; domain?: string | null; size?: number }) {
   return <CoLogo name={name} domain={domain} size={size} />;
 }

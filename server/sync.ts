@@ -12,7 +12,7 @@ import { aiEnabled, extract } from "./ai.js";
 import { decide, noise, reconcile, type Extraction, type Mail } from "./classify.js";
 import { claimLock, getSetting, one, q, releaseLock, setSetting, tx, type InboxItem } from "./db.js";
 import { client, connection, type MailClient } from "./gmail.js";
-import { createApplication, enrich, extraOf, known, recordMail, saveInbox, seenMail, threadApplication } from "./tracker.js";
+import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, saveInbox, seenMail, sweepExpired, threadApplication } from "./tracker.js";
 
 const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"'];
 
@@ -120,6 +120,8 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
         out.scanned++;
       }
     }
+    await mergeDuplicates();
+    await sweepExpired();
     if (!out.more && mode === "sync") {
       await setSetting("lastGoodSync", new Date(started).toISOString());
       await setSetting("syncWindowStart", window);
@@ -186,6 +188,8 @@ export async function resortInbox(given?: MailClient): Promise<SyncResult> {
         out.scanned++;
       }
     }
+    await mergeDuplicates();
+    await sweepExpired();
     return out;
   } finally {
     await releaseLock("sync", lock);

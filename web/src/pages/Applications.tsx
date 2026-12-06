@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Briefcase, Download, ExternalLink, GitMerge, Lock, Mail, Plus, Search, Sheet, Star, Trash2, Unlock, Wand2, X } from "lucide-react";
+import { Briefcase, Download, ExternalLink, GitMerge, Lock, Mail, Plus, Search, Sheet, Star, Trash2, Unlock, Wand2, X } from "../icons";
 import { api, exportBook, useData, type Application, type Employment, type Event, type Stage, type Status } from "../api";
-import { ago, EVENT, fmtDate, fmtPay, Monogram, OPEN, Pill, StageTrack, STAGES, STAGE_LABEL, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
+import { ago, EVENT, fmtDate, fmtPay, Monogram, OPEN, Pill, SkelTable, STAGE_LABEL, STAGES, StageTrack, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
 import { domainOf, Gem, gemOfStage, gemOfStatus } from "../art";
 
 /** Each way to order the table: the value compared, and whether larger comes first. Rows without the value go last. */
@@ -230,6 +230,7 @@ export function Applications() {
               </tr>
             </thead>
             <tbody>
+              {!data && <SkelTable rows={10} cols={[120, 170, 64, 76, 110, 70, 60, 60, 54, 64, 90, 56, 52]} />}
               {rows.map((a) => {
                 const src = SOURCE[a.source];
                 return (

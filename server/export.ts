@@ -21,6 +21,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   action: "Action needed",
   assessment: "Assessment invited",
   assessment_done: "Assessment completed",
+  assessment_expired: "Assessment expired",
   recruiter: "Recruiter contact",
   interview: "Interview invited",
   interview_scheduled: "Interview scheduled",
@@ -90,7 +91,7 @@ export async function workbook(ids?: number[]): Promise<Sheet[]> {
     });
   const compRows = (type: string, cols: (c: Compensation) => Cell[]) =>
     comp.filter((c) => c.employment_type === type).sort((x, y) => (y.total ?? y.base ?? y.hourly ?? 0) - (x.total ?? x.base ?? x.hourly ?? 0)).map((c): Cell[] => [c.company, c.role, c.level, ...cols(c), c.currency, c.location, c.year, c.confidence, link(c.source_url, c.source_name ?? "Source") ?? c.source_name, day(c.retrieved_at), has.has(c.company.toLowerCase()) ? "Yes" : "No"]);
-  const KIND: Partial<Record<EventKind, string>> = { assessment: "Invited", assessment_reminder: "Reminder", assessment_done: "Completed", interview: "Invited", interview_scheduled: "Scheduled", interview_rescheduled: "Rescheduled", interview_done: "Completed", final_round: "Final round", offer: "Received", offer_accepted: "Accepted", offer_declined: "Declined", offer_expired: "Expired" };
+  const KIND: Partial<Record<EventKind, string>> = { assessment: "Invited", assessment_reminder: "Reminder", assessment_done: "Completed", assessment_expired: "Expired", interview: "Invited", interview_scheduled: "Scheduled", interview_rescheduled: "Rescheduled", interview_done: "Completed", final_round: "Final round", offer: "Received", offer_accepted: "Accepted", offer_declined: "Declined", offer_expired: "Expired" };
 
   return [
     { name: "Overview", header: ["Metric", "Value"], rows: overview, widths: [44, 60] },
@@ -98,7 +99,7 @@ export async function workbook(ids?: number[]): Promise<Sheet[]> {
     { name: "Internship Compensation", header: ["Company", "Role", "Level", "Hourly pay", "Currency", "Location", "Year", "Confidence", "Source", "Retrieved", "Applied here"], rows: compRows("internship", (c) => [c.hourly]), widths: [24, 34, 14, 12, 10, 20, 8, 12, 24, 12, 12], filter: true },
     { name: "Full-Time Compensation", header: ["Company", "Role", "Level", "Base salary", "Stock per year", "Bonus per year", "Total per year", "Currency", "Location", "Year", "Confidence", "Source", "Retrieved", "Applied here"], rows: compRows("full_time", (c) => [c.base, c.stock, c.bonus, c.total]), widths: [24, 34, 14, 14, 14, 14, 14, 10, 20, 8, 12, 24, 12, 12], filter: true },
     { name: "Interviews", header: ["Company", "Job title", "Email date", "What", "Round", "Interview date", "Evidence", "Source email"], rows: eventRows(["interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round"], (e) => [KIND[e.kind] ?? e.kind, e.round, day(e.occurs_at)]), widths: [24, 40, 12, 14, 18, 14, 60, 14], filter: true },
-    { name: "Assessments", header: ["Company", "Job title", "Email date", "What", "Platform", "Due or taken", "Evidence", "Source email"], rows: eventRows(["assessment", "assessment_reminder", "assessment_done"], (e) => [KIND[e.kind] ?? e.kind, e.platform, day(e.occurs_at)]), widths: [24, 40, 12, 14, 18, 14, 60, 14], filter: true },
+    { name: "Assessments", header: ["Company", "Job title", "Email date", "What", "Platform", "Due or taken", "Evidence", "Source email"], rows: eventRows(["assessment", "assessment_reminder", "assessment_done", "assessment_expired"], (e) => [KIND[e.kind] ?? e.kind, e.platform, day(e.occurs_at)]), widths: [24, 40, 12, 14, 18, 14, 60, 14], filter: true },
     { name: "Rejections", header: ["Company", "Job title", "Email date", "Furthest stage", "Reason given", "Evidence", "Source email"], rows: eventRows(["rejection"], (e) => [STAGE_LABEL[byId.get(e.application_id)!.stage], e.detail]), widths: [24, 40, 12, 16, 40, 60, 14], filter: true },
     { name: "Offers", header: ["Company", "Job title", "Email date", "What", "Offered pay (as written)", "Respond by", "Evidence", "Source email"], rows: eventRows(["offer", "offer_accepted", "offer_declined", "offer_expired"], (e) => [KIND[e.kind] ?? e.kind, byId.get(e.application_id)!.offer_comp ?? e.detail, day(e.occurs_at)]), widths: [24, 40, 12, 12, 30, 12, 60, 14], filter: true },
     {

@@ -9,7 +9,7 @@
 
 /** What one email says happened. The rules below find the first six; the rest need the AI reader (server/ai.ts). */
 export const KINDS = [
-  "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "recruiter", "interview", "interview_scheduled",
+  "confirmation", "action", "assessment", "assessment_reminder", "assessment_done", "assessment_expired", "recruiter", "interview", "interview_scheduled",
   "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal",
 ] as const;
 export type Kind = (typeof KINDS)[number];
@@ -133,7 +133,7 @@ export function jobIdOf(m: Pick<Mail, "subject" | "snippet">): string | null {
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-export type Known = { id: number; company: string; role: string; job_id: string | null; applied_at: string | null; also_known?: string | null };
+export type Known = { id: number; company: string; role: string; job_id: string | null; applied_at: string | null; also_known?: string | null; location?: string | null };
 
 /**
  * The applications an email could be about: the company is named by the sender, the sender's domain,
@@ -227,7 +227,7 @@ export function decide(m: Mail, apps: Known[]): Decision {
    the email belongs to is decided here, by rules that can be tested, never by the model. */
 
 export const CLASSES = [
-  "application_confirmation", "application_incomplete", "assessment_invitation", "assessment_reminder", "assessment_completed", "recruiter_outreach",
+  "application_confirmation", "application_incomplete", "assessment_invitation", "assessment_reminder", "assessment_completed", "assessment_expired", "recruiter_outreach",
   "interview_invitation", "interview_scheduled", "interview_completed", "interview_rescheduled", "rejection", "offer", "offer_accepted", "offer_declined",
   "offer_expired", "position_closed", "withdrawal", "unrelated",
 ] as const;
@@ -264,6 +264,7 @@ const KIND_OF: Record<Exclude<Class, "unrelated">, Kind> = {
   assessment_invitation: "assessment",
   assessment_reminder: "assessment_reminder",
   assessment_completed: "assessment_done",
+  assessment_expired: "assessment_expired",
   recruiter_outreach: "recruiter",
   interview_invitation: "interview",
   interview_scheduled: "interview_scheduled",
@@ -292,12 +293,13 @@ export function canonicalCompany(name: string): string {
   return tidy(bare) || tidy(name);
 }
 
-/** A job title as it is compared: no season, year, requisition number or filler, "internship" as "intern". */
+/** A job title as it is compared: no season, year, requisition number or filler, "internship" as "intern", "engineering" as "engineer". */
 export function roleKey(role: string): string {
   return norm(role)
     .replace(/\b(19|20)\d{2}\b/g, " ")
     .replace(/\b(summer|fall|autumn|winter|spring|start|starts|new grad(uate)?|us|usa|remote|hybrid|the|a|an|of|for|and|position|role|opportunity|program)\b/g, " ")
     .replace(/\binternship\b/g, "intern")
+    .replace(/\bengineering\b/g, "engineer")
     .replace(/\b(?:r|jr|req)?\d{4,}\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -321,6 +323,11 @@ const names = (a: Known): string[] => {
   }
 };
 const sameId = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+/** A place as it is compared: the city, without state, country or punctuation. "New York, NY" and "new york" are one place. */
+export function placeKey(location: string | null | undefined): string {
+  return norm((location ?? "").split(/[,;(/|]/)[0] ?? "").replace(/\b(city|area|greater|metro|metropolitan|office|hq|headquarters)\b/g, " ").replace(/\s+/g, " ").trim();
+}
 /** Titles at or above SAME are one job; between MAYBE and SAME a person decides. */
 const SAME = 0.8;
 const MAYBE = 0.5;
@@ -355,7 +362,13 @@ export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Know
     const scored = open.map((a) => ({ a, s: Math.max(...names(a).map((n) => (roleKey(n) === roleKey(role) ? 1 : roleLikeness(n, role)))) })).sort((p, q) => q.s - p.s);
     const same = scored.filter((p) => p.s >= SAME);
     if (same.length === 1 && same[0]) return { action: "update", kind, app: same[0].a };
-    if (same.length > 1) return review(`${same.length} applications at ${company} carry this title and the email gives no job id`, same.map((p) => p.a));
+    if (same.length > 1) {
+      // The same title in several places: the place the email names says which.
+      const here = placeKey(x.location);
+      const there = here ? same.filter((p) => placeKey(p.a.location) === here) : [];
+      if (there.length === 1 && there[0]) return { action: "update", kind, app: there[0].a };
+      return review(`${same.length} applications at ${company} carry this title and the email gives no job id`, same.map((p) => p.a));
+    }
     const maybe = scored.filter((p) => p.s >= MAYBE);
     if (maybe.length) return review(`it may be your ${maybe[0]?.a.role} application, or a separate one`, maybe.map((p) => p.a));
     if (!company) return review("the company is not named", []);
