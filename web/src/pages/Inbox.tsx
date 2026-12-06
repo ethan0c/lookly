@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { Check, CheckCheck, ExternalLink, EyeOff } from "lucide-react";
+import { api, useData, type Application, type InboxItem, type Kind } from "../api";
+import { ago, EVENT, Monogram, useToast } from "../ui";
+
+const KINDS: Kind[] = ["confirmation", "assessment", "interview", "offer", "rejection", "action"];
+
+export function InboxPage({ onChange }: { onChange: () => void }) {
+  const { data, reload } = useData<InboxItem[]>("/api/inbox");
+  const apps = useData<Application[]>("/api/applications");
+  const all = [...(apps.data ?? [])].sort((a, b) => a.company.localeCompare(b.company));
+  const done = () => {
+    void reload();
+    onChange();
+  };
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <div className="page-title">Inbox</div>
+          <div className="page-sub">Emails the daily sync could not file on its own. Relay never guesses: you decide, once.</div>
+        </div>
+      </div>
+      <div className="card">
+        {data && data.length === 0 && (
+          <div className="empty">
+            <CheckCheck />
+            <h3>All caught up</h3>
+            <div>Every job email Relay read is filed. New ones appear here after the next sync.</div>
+          </div>
+        )}
+        {data?.map((m) => <MailRow key={m.gmail_id} m={m} all={all} onDone={done} />)}
+      </div>
+    </div>
+  );
+}
+
+function MailRow({ m, all, onDone }: { m: InboxItem; all: Application[]; onDone: () => void }) {
+  const toast = useToast();
+  const [kind, setKind] = useState<Kind>(m.kind ?? "confirmation");
+  const [target, setTarget] = useState<string>(m.application_id ? String(m.application_id) : m.candidates.length === 1 ? String(m.candidates[0]!.id) : m.candidates.length ? "" : "new");
+  const [company, setCompany] = useState(m.company ?? "");
+  const [role, setRole] = useState(m.role ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const settle = async (body: unknown) => {
+    setBusy(true);
+    try {
+      await api(`/api/inbox/${encodeURIComponent(m.gmail_id)}`, { method: "POST", body });
+      toast("Filed");
+      onDone();
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(false);
+    }
+  };
+
+  const file = () => (target === "new" ? settle({ action: "create", kind, company, role }) : settle({ action: "place", kind, applicationId: Number(target) }));
+
+  return (
+    <div className="mail">
+      <div style={{ minWidth: 0 }}>
+        <div className="mail-from">
+          <Monogram name={m.sender_name || m.company || m.sender} />
+          <span>
+            <b style={{ color: "var(--text)", fontWeight: 550 }}>{m.sender_name || m.sender}</b> · {m.sender}
+          </span>
+          <span className="faint" style={{ marginLeft: "auto" }}>
+            {ago(m.received_at)}
+          </span>
+        </div>
+        <div className="mail-subject">{m.subject || "(no subject)"}</div>
+        <div className="mail-snippet">{m.snippet}</div>
+        <div className="mail-why row wrap">
+          <span className="tag warn">Not filed: {m.reason}</span>
+          <a className="btn sm ghost" href={`https://mail.google.com/mail/u/0/#all/${m.gmail_id}`} target="_blank" rel="noreferrer noopener">
+            Open in Gmail <ExternalLink />
+          </a>
+        </div>
+      </div>
+
+      <div className="mail-form">
+        <div className="field">
+          <span className="label">What it says</span>
+          <select className="select" value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
+            {KINDS.map((k) => (
+              <option key={k} value={k}>
+                {EVENT[k]?.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <span className="label">Which application</span>
+          <select className="select" value={target} onChange={(e) => setTarget(e.target.value)}>
+            {target === "" && <option value="">Choose which one…</option>}
+            {m.candidates.length > 0 && (
+              <optgroup label="Likely">
+                {m.candidates.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.company} · {c.role}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <option value="new">A new application…</option>
+            <optgroup label="All applications">
+              {all
+                .filter((a) => !m.candidates.some((c) => c.id === a.id))
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.company} · {a.role}
+                  </option>
+                ))}
+            </optgroup>
+          </select>
+        </div>
+        {target === "new" && (
+          <div className="row">
+            <input className="input" placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} />
+            <input className="input" placeholder="Role" value={role} onChange={(e) => setRole(e.target.value)} />
+          </div>
+        )}
+        <div className="row" style={{ marginTop: 2 }}>
+          <button className="btn primary" style={{ flex: 1 }} disabled={busy || target === "" || (target === "new" && (!company.trim() || !role.trim()))} onClick={file}>
+            <Check /> File it
+          </button>
+          <button className="btn" disabled={busy} onClick={() => settle({ action: "ignore" })}>
+            <EyeOff /> Not about a job
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

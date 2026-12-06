@@ -1,0 +1,321 @@
+/**
+ * The bridge to jev-job-search. Relay never drives the browser and never writes jev's files: it runs
+ * jev's own commands (fill, amend, submit, close) and reads what jev leaves in data/runs and
+ * data/queue.json. Every guard jev has (read back, ready, never send twice, work authorization from
+ * the profile) stays in force; Relay adds a person in front of the Send button.
+ *
+ *   prepare  →  npx jev fill <id>            fill page one in jev's Chrome, send nothing
+ *   review   →  read data/runs/<id>.plan.json and .report.json
+ *   amend    →  npx jev amend <id> --values  write the person's answers, read the form back
+ *   send     →  npx jev submit <id>          jev refuses unless the form is ready
+ */
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { DATA_DIR, JEV } from "./config.ts";
+import { getSetting } from "./db.ts";
+import { open } from "./db.ts";
+import { addEvent, createApplication } from "./tracker.ts";
+import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.ts";
+
+export const jevPath = () => getSetting("jevPath", JEV.defaultPath);
+const runs = () => path.join(jevPath(), "data", "runs");
+
+export function jevState() {
+  const root = jevPath();
+  return {
+    path: root,
+    found: existsSync(path.join(root, "package.json")) && existsSync(path.join(root, "src", "cli.ts")),
+    profile: existsSync(path.join(root, "data", "profile.json")),
+    queue: existsSync(path.join(root, "data", "queue.json")),
+    // The amend command is what lets an edited form pass jev's own submit guard.
+    amend: existsSync(path.join(root, "src", "browser", "amend.ts")),
+  };
+}
+
+/* ── the queue, read only ───────────────────────────────────────── */
+
+const Entry = z
+  .object({
+    job: z.object({ id: z.string(), company: z.string(), title: z.string(), url: z.string(), ats: z.string(), locations: z.array(z.string()).default([]), postedAt: z.string().nullable().default(null) }).passthrough(),
+    fit: z.object({ score: z.number(), reasons: z.array(z.string()).default([]) }).passthrough().nullable().default(null),
+    status: z.string(),
+    statusReason: z.string().nullable().default(null),
+    appliedAt: z.string().nullable().default(null),
+    updatedAt: z.string().default(""),
+  })
+  .passthrough();
+
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; ready: boolean | null; postedAt: string | null };
+
+export function queue(): QueueJob[] {
+  const file = path.join(jevPath(), "data", "queue.json");
+  if (!existsSync(file)) return [];
+  const raw = z.object({ entries: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(file, "utf8")));
+  const out: QueueJob[] = [];
+  for (const e of raw.entries) {
+    const p = Entry.safeParse(e);
+    if (!p.success) continue;
+    const x = p.data;
+    const report = path.join(runs(), `${x.job.id}.report.json`);
+    const prepared = existsSync(report) && existsSync(path.join(runs(), `${x.job.id}.plan.json`));
+    let ready: boolean | null = null;
+    if (prepared) {
+      try {
+        ready = !!(JSON.parse(readFileSync(report, "utf8")) as { ready?: boolean }).ready;
+      } catch {
+        ready = null;
+      }
+    }
+    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, prepared, ready, postedAt: x.job.postedAt });
+  }
+  return out;
+}
+
+/* ── the review ─────────────────────────────────────────────────── */
+
+const Option = z.object({ value: z.string(), label: z.string() });
+const Plan = z.object({
+  dump: z.object({ url: z.string(), fields: z.array(z.object({ id: z.string(), selector: z.string(), kind: z.string(), label: z.string(), hint: z.string().default(""), section: z.string().default(""), required: z.boolean().default(false), options: z.array(Option).default([]), maxLength: z.number().nullable().default(null) }).passthrough()) }).passthrough(),
+  plan: z.object({ fields: z.array(z.object({ id: z.string(), selector: z.string(), kind: z.string(), label: z.string(), required: z.boolean(), action: z.string(), key: z.string(), value: z.string().nullable(), optionLabel: z.string().nullable(), confidence: z.number(), note: z.string().nullable() })) }).passthrough(),
+});
+const Report = z
+  .object({
+    jobId: z.string(),
+    company: z.string(),
+    title: z.string(),
+    ats: z.string(),
+    url: z.string(),
+    state: z.string(),
+    reason: z.string().nullable(),
+    ready: z.boolean(),
+    page: z.number().default(1),
+    hasNext: z.boolean().default(false),
+    fields: z.array(z.object({ label: z.string(), required: z.boolean(), action: z.string(), shown: z.string(), note: z.string().nullable() })),
+    failed: z.array(z.object({ selector: z.string(), label: z.string(), why: z.string() })).default([]),
+    leftBlank: z.array(z.object({ selector: z.string(), label: z.string(), why: z.string() })).default([]),
+    missingRequired: z.array(z.string()).default([]),
+    reviews: z.array(z.object({ selector: z.string(), why: z.string() }).passthrough()).default([]),
+    drafts: z.array(z.object({ selector: z.string() }).passthrough()).default([]),
+    resolution: z.object({ verdict: z.string(), reason: z.string().default("") }).passthrough().optional(),
+    takeHome: z.array(z.object({ text: z.string(), url: z.string() })).default([]),
+  })
+  .passthrough();
+
+export type Flag = "sensitive" | "mismatch" | "unsure" | "failed" | "empty" | "open" | "edited";
+
+export type ReviewField = {
+  selector: string;
+  kind: string;
+  label: string;
+  section: string;
+  hint: string;
+  required: boolean;
+  options: { value: string; label: string }[];
+  maxLength: number | null;
+  /** What jev meant to put there, and what the page shows now. */
+  planned: string;
+  plannedLabel: string | null;
+  shown: string;
+  action: string;
+  key: string;
+  confidence: number;
+  note: string | null;
+  category: Category | null;
+  categoryLabel: string | null;
+  pinned: string | null;
+  suggestion: { value: string; label: string } | null;
+  locked: string | null;
+  flags: Flag[];
+  why: string | null;
+};
+
+export type Review = {
+  jobId: string;
+  company: string;
+  title: string;
+  ats: string;
+  url: string;
+  ready: boolean;
+  state: string;
+  reason: string | null;
+  page: number;
+  hasNext: boolean;
+  takeHome: { text: string; url: string }[];
+  fields: ReviewField[];
+  /** Fields the person must look at before Send is allowed. */
+  mustConfirm: string[];
+};
+
+/** Confidence below which jev's choice is shown as unsure. */
+const UNSURE = 0.8;
+
+export function review(jobId: string): Review {
+  if (!/^[\w.-]+$/.test(jobId)) throw new Error("Not a job id.");
+  const planFile = path.join(runs(), `${jobId}.plan.json`);
+  const reportFile = path.join(runs(), `${jobId}.report.json`);
+  if (!existsSync(planFile) || !existsSync(reportFile)) throw new Error("This job has not been prepared yet.");
+  const { dump, plan } = Plan.parse(JSON.parse(readFileSync(planFile, "utf8")));
+  const r = Report.parse(JSON.parse(readFileSync(reportFile, "utf8")));
+  const pinned = getSetting<Record<string, string>>("pinned", {});
+  const fields: ReviewField[] = plan.fields.map((p, i) => {
+    const d = dump.fields.find((f) => f.selector === p.selector) ?? dump.fields.find((f) => f.id === p.id);
+    const shown = r.fields[i]?.shown ?? "";
+    const category = categoryOf({ key: p.key, label: p.label, section: d?.section ?? "" });
+    const pin = category ? (pinned[category] ?? null) : null;
+    const options = d?.options ?? [];
+    const flags: Flag[] = [];
+    if (category) flags.push("sensitive");
+    const answer = p.optionLabel ?? shown ?? p.value ?? "";
+    if (pin && answer && !agrees(answer, pin)) flags.push("mismatch");
+    if (p.action === "fill" && p.confidence < UNSURE && p.key !== "person") flags.push("unsure");
+    const failed = r.failed.find((f) => f.selector === p.selector);
+    if (failed) flags.push("failed");
+    if (r.missingRequired.includes(p.label) || (p.required && !shown && p.kind !== "file")) flags.push("empty");
+    if (r.reviews.some((x) => x.selector === p.selector) || r.drafts.some((x) => x.selector === p.selector)) flags.push("open");
+    if (p.key === "person") flags.push("edited");
+    return {
+      selector: p.selector,
+      kind: p.kind,
+      label: p.label,
+      section: d?.section ?? "",
+      hint: d?.hint ?? "",
+      required: p.required,
+      options,
+      maxLength: d?.maxLength ?? null,
+      planned: p.value ?? "",
+      plannedLabel: p.optionLabel,
+      shown,
+      action: r.fields[i]?.action ?? p.action,
+      key: p.key,
+      confidence: p.confidence,
+      note: p.note,
+      category,
+      categoryLabel: category ? CATEGORY_LABEL[category] : null,
+      pinned: pin,
+      suggestion: pin && flags.includes("mismatch") ? suggestion(options, pin) : null,
+      locked: category === "work_auth" ? "Work authorization comes from your jev profile, one answer per country. Change it there (/profile)." : p.kind === "file" ? "Files are attached by jev." : null,
+      flags,
+      why: failed?.why ?? r.reviews.find((x) => x.selector === p.selector)?.why ?? null,
+    };
+  });
+  const mustConfirm = fields.filter((f) => f.flags.some((x) => x === "sensitive" || x === "mismatch" || x === "unsure")).map((f) => f.selector);
+  return { jobId, company: r.company, title: r.title, ats: r.ats, url: r.url, ready: r.ready, state: r.state, reason: r.resolution?.reason || r.reason, page: r.page, hasNext: r.hasNext, takeHome: r.takeHome, fields, mustConfirm };
+}
+
+/* ── running jev ────────────────────────────────────────────────── */
+
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+const tasks = new Map<string, Task>();
+let busy: string | null = null;
+
+export const taskOf = (id: string) => tasks.get(id) ?? null;
+export const activeTask = () => (busy ? (tasks.get(busy) ?? null) : null);
+
+/** jev holds one run at a time (its run lock), so Relay starts one jev command at a time too. */
+function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: number, after?: (t: Task) => unknown): Task {
+  if (busy) throw new Error("jev is already working on another step. Wait for it to finish.");
+  const st = jevState();
+  if (!st.found) throw new Error(`No jev-job-search checkout at ${st.path}. Set the path in Settings.`);
+  const t: Task = { id: randomUUID(), jobId, step, state: "running", startedAt: new Date().toISOString(), finishedAt: null, output: "", result: null };
+  tasks.set(t.id, t);
+  busy = t.id;
+  const tsx = path.join(st.path, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  if (!existsSync(tsx)) {
+    busy = null;
+    tasks.delete(t.id);
+    throw new Error(`jev's dependencies are not installed. Run npm install in ${st.path}.`);
+  }
+  const child = spawn(tsx, ["src/cli.ts", ...args], { cwd: st.path, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+  const take = (b: Buffer) => {
+    t.output = (t.output + b.toString()).slice(-40_000);
+  };
+  child.stdout.on("data", take);
+  child.stderr.on("data", take);
+  child.on("close", (code) => {
+    clearTimeout(timer);
+    t.state = code === 0 ? "done" : "failed";
+    t.finishedAt = new Date().toISOString();
+    try {
+      if (after) t.result = after(t);
+    } catch (err) {
+      t.state = "failed";
+      t.output += `\n${err instanceof Error ? err.message : String(err)}`;
+    }
+    busy = null;
+  });
+  child.on("error", (err) => {
+    t.state = "failed";
+    t.output += `\n${err.message}`;
+    busy = null;
+  });
+  return t;
+}
+
+const safeId = (id: string) => {
+  if (!/^[\w.-]+$/.test(id)) throw new Error("Not a job id.");
+  return id;
+};
+
+export function prepare(jobId: string): Task {
+  return runJev(safeId(jobId), "prepare", ["fill", jobId], JEV.fillTimeoutMs);
+}
+
+export const Edit = z.object({ selector: z.string().min(1), value: z.string() });
+
+/** Writes the person's answers through jev. Each value is checked against the field's own options first. */
+export function amend(jobId: string, edits: z.infer<typeof Edit>[]): Task {
+  if (!jevState().amend) throw new Error("This jev checkout has no amend command. Update jev-job-search to the branch with it (claude/review-amend).");
+  const r = review(safeId(jobId));
+  const values = edits.map((e) => {
+    const f = r.fields.find((x) => x.selector === e.selector);
+    if (!f) throw new Error("A field you changed is no longer on the form. Prepare it again.");
+    if (f.locked) throw new Error(`${f.label}: ${f.locked}`);
+    if (f.options.length && (f.kind === "select" || f.kind === "radio" || f.kind === "combobox")) {
+      const o = f.options.find((x) => x.value === e.value) ?? f.options.find((x) => x.label === e.value);
+      if (!o) throw new Error(`${f.label}: "${e.value}" is not one of its options.`);
+      return { selector: f.selector, kind: f.kind, value: o.value, optionLabel: o.label };
+    }
+    if (f.maxLength && e.value.length > f.maxLength) throw new Error(`${f.label}: at most ${f.maxLength} characters.`);
+    return { selector: f.selector, kind: f.kind, value: e.value, optionLabel: null };
+  });
+  const dir = path.join(DATA_DIR, "tmp");
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `amend-${jobId}-${Date.now()}.json`);
+  writeFileSync(file, JSON.stringify(values), { mode: 0o600 });
+  return runJev(jobId, "amend", ["amend", jobId, "--values", file, "--json"], JEV.stepTimeoutMs, (t) => {
+    rmSync(file, { force: true });
+    const json = t.output.slice(t.output.indexOf("{"), t.output.lastIndexOf("}") + 1);
+    return json ? JSON.parse(json) : null;
+  });
+}
+
+/**
+ * Sends a form through jev's own submit, which refuses unless the form is ready. The application goes
+ * on Relay's record only once jev's queue says it was applied: a click is not an application.
+ */
+export function send(jobId: string, confirmed: string[]): Task {
+  const job = queue().find((j) => j.id === safeId(jobId));
+  if (!job) throw new Error("That job is not in jev's queue.");
+  const r = review(jobId);
+  // The review screen's own rule, checked again here: every sensitive or doubtful field was looked at by the person.
+  const unseen = r.fields.filter((f) => r.mustConfirm.includes(f.selector) && !confirmed.includes(f.selector));
+  if (unseen.length) throw new Error(`Confirm these first: ${unseen.map((f) => f.label.slice(0, 40)).join("; ")}`);
+  if (!r.ready) throw new Error(`jev does not consider this form ready: ${r.reason ?? "fields are still open"}. Fix them first.`);
+  return runJev(jobId, "send", ["submit", jobId], JEV.stepTimeoutMs, () => {
+    const now = queue().find((j) => j.id === jobId);
+    if (now?.status !== "applied") return { applied: false, status: now?.status ?? "unknown" };
+    const at = new Date().toISOString();
+    const existing = open().prepare("SELECT id FROM applications WHERE jev_id = ?").get(jobId) as { id: number } | undefined;
+    const id = existing?.id ?? createApplication({ company: job.company, role: job.title, url: job.url, location: job.location || null, source: "jev", applied_at: at.slice(0, 10), jev_id: jobId });
+    addEvent(id, { kind: "applied", at, detail: "sent through jev after your review" });
+    return { applied: true, applicationId: id };
+  });
+}
+
+export function closeTab(jobId: string): Task {
+  return runJev(safeId(jobId), "close", ["close", jobId], 30_000);
+}

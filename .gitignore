@@ -1,0 +1,6 @@
+node_modules/
+web/dist/
+# Everything about you lives here and never goes in git.
+data/
+*.xlsx
+.env
