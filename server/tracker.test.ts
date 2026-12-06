@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openMemory } from "./db.ts";
-import { standing, createApplication, recordMail, getApplication, updateApplication, known } from "./tracker.ts";
-import { importRows, mapStatus, readCsv } from "./importer.ts";
-import { place } from "./sync.ts";
+import { useMemoryDb } from "./db.js";
+import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats } from "./tracker.js";
+import { claimLock, releaseLock, seal, unseal } from "./db.js";
+import { importRows, mapStatus, readCsv } from "./importer.js";
+import { place } from "./sync.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "applied", at: "2026-10-01" }, { kind: "assessment", at: "2026-10-05" }, { kind: "rejection", at: "2026-10-20" }]), { status: "rejected", stage: "assessment" });
@@ -12,12 +13,12 @@ test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "confirmation", at: "2026-10-01" }]), { status: "applied", stage: "application" });
 });
 
-test("a status set by hand is not moved by email", () => {
-  openMemory();
-  const id = createApplication({ company: "Ramp", role: "SWE Intern" });
-  updateApplication(id, { status: "withdrawn" });
-  recordMail(id, "rejection", { id: "g1", subject: "Unfortunately", from: "x@ramp.com", receivedAt: Date.now() });
-  assert.equal(getApplication(id)?.status, "withdrawn");
+test("a status set by hand is not moved by email", async () => {
+  await useMemoryDb();
+  const id = await createApplication({ company: "Ramp", role: "SWE Intern" });
+  await updateApplication(id, { status: "withdrawn" });
+  await recordMail(id, "rejection", { id: "g1", subject: "Unfortunately", from: "x@ramp.com", receivedAt: Date.now() });
+  assert.equal((await getApplication(id))?.status, "withdrawn");
 });
 
 test("maps the OCE tracker's statuses", () => {
@@ -27,23 +28,42 @@ test("maps the OCE tracker's statuses", () => {
   assert.deepEqual(mapStatus("Additional form required", "Application"), { status: "action", stage: "application", event: "action" });
 });
 
-test("imports a CSV once, and a second import adds nothing", () => {
-  openMemory();
+test("imports a CSV once, and a second import adds nothing", async () => {
+  await useMemoryDb();
   const csv = 'Company,Role,Application date,Status,Furthest evidenced stage,Update date,Job ID\nAirbnb,SWE Intern,2026-11-25,Rejected after assessment invitation,Assessment,2026-12-02,\n"Acme, Inc",Data Intern,,Applied,Application,,R123\n';
-  assert.deepEqual(importRows(readCsv(csv)), { added: 2, skipped: 0 });
-  assert.deepEqual(importRows(readCsv(csv)), { added: 0, skipped: 2 });
-  const airbnb = known().find((k) => k.company === "Airbnb");
-  assert.equal(getApplication(airbnb!.id)?.status, "rejected");
-  assert.equal(getApplication(airbnb!.id)?.stage, "assessment");
+  assert.deepEqual(await importRows(readCsv(csv)), { added: 2, skipped: 0 });
+  assert.deepEqual(await importRows(readCsv(csv)), { added: 0, skipped: 2 });
+  const airbnb = (await known()).find((k) => k.company === "Airbnb");
+  const a = await getApplication(airbnb!.id);
+  assert.equal(a?.status, "rejected");
+  assert.equal(a?.stage, "assessment");
 });
 
-test("a sync places a confirmation, then the rejection that follows it", () => {
-  openMemory();
-  const out = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0 };
-  place({ id: "a", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Thank you for applying to Ramp", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: Date.parse("2026-11-01") }, out);
-  place({ id: "b", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Your application to Ramp", snippet: "Unfortunately, we have decided not to move forward.", receivedAt: Date.parse("2026-11-20") }, out);
+test("a sync places a confirmation, then the rejection that follows it", async () => {
+  await useMemoryDb();
+  const out = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, more: false };
+  await place({ id: "a", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Thank you for applying to Ramp", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: Date.parse("2026-11-01") }, out);
+  await place({ id: "b", from: "no-reply@ramp.com", fromName: "Ramp", subject: "Your application to Ramp", snippet: "Unfortunately, we have decided not to move forward.", receivedAt: Date.parse("2026-11-20") }, out);
   assert.deepEqual([out.added, out.updated], [1, 1]);
-  const app = getApplication(known()[0]!.id)!;
+  const app = (await getApplication((await known())[0]!.id))!;
   assert.equal(app.status, "rejected");
   assert.equal(app.timeline.length, 2);
+});
+
+test("weekly counts start on Monday, and a lock is held by one run at a time", async () => {
+  await useMemoryDb();
+  for (const d of ["2026-11-30", "2026-12-02", "2026-12-06", "2026-12-07"]) await createApplication({ company: "A", role: "B", applied_at: d });
+  const s = await stats();
+  assert.deepEqual(s.weekly, [{ start: "2026-11-30", n: 3 }, { start: "2026-12-07", n: 1 }]);
+  const first = await claimLock("t");
+  assert.ok(first);
+  assert.equal(await claimLock("t"), null);
+  await releaseLock("t", first!);
+  assert.ok(await claimLock("t"));
+});
+
+test("a sealed secret opens again, and a tampered one does not", () => {
+  const s = seal("refresh-token");
+  assert.equal(unseal(s), "refresh-token");
+  assert.throws(() => unseal(s.slice(0, -2) + (s.endsWith("A") ? "B" : "A")));
 });

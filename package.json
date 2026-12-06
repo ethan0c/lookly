@@ -4,18 +4,19 @@
   "description": "Local job tracker: reads your Gmail daily for applications, rejections and invitations, and reviews JEV auto-apply forms before they are sent.",
   "scripts": {
     "dev": "node --run dev:server & vite",
-    "dev:server": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx watch --clear-screen=false server/index.ts",
+    "dev:server": "tsx watch --clear-screen=false server/index.ts",
     "build": "vite build",
-    "start": "NODE_OPTIONS=--disable-warning=ExperimentalWarning NODE_ENV=production tsx server/index.ts",
-    "sync": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx server/cli.ts sync",
-    "import": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx server/cli.ts import",
-    "gmail": "tsx server/cli.ts gmail",
+    "start": "NODE_ENV=production tsx server/index.ts",
+    "sync": "tsx server/cli.ts sync",
+    "import": "tsx server/cli.ts import",
     "typecheck": "tsc --noEmit",
-    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx --test server/*.test.ts"
+    "test": "LOOKLY_SECRET=test-secret-that-is-long-enough tsx --test server/*.test.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@neondatabase/serverless": "^1.2.2",
     "fflate": "^0.8.3",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
@@ -34,6 +35,6 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": "22.x"
   }
 }

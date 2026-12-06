@@ -4,7 +4,10 @@
 
 Lookly is a local job tracker. Once a day it reads your Gmail for job emails (application receipts, rejections, assessment and interview invitations, offers) and keeps one clean record of every application. It also sits in front of [jev-job-search](https://github.com/ethan0c/jev-job-search)'s auto-apply: jev fills the form, Lookly shows you every answer next to what the page actually holds, you fix what is wrong, and nothing is sent until you press Send.
 
-Everything runs on your machine. Your data lives in `data/` and never goes in git.
+It runs in two places on one database:
+
+- **On Vercel**: the dashboard, the daily Gmail sync (Vercel Cron) and the inbox, behind a Google sign-in that lets in one address, yours.
+- **On your Mac**: the same app plus auto-apply, which drives jev's Chrome and so cannot run on a server.
 
 ## What it does
 
@@ -16,33 +19,42 @@ Everything runs on your machine. Your data lives in `data/` and never goes in gi
 | **Auto-apply** | jev's queue. *Prepare* fills page one of a form in jev's Chrome. *Review* lists every field: identity and work questions are flagged and must be confirmed, answers that disagree with your **pinned answers** (say, Gender: Man) are highlighted with the right option suggested. *Write* sends your corrections through jev, which reads the form back. *Send* goes through jev's own submit guard. |
 | **Settings** | Gmail, the daily schedule, pinned answers, the jev checkout, and import of your existing tracker (the OCE Job Tracker `.xlsx`, or any CSV with Company and Role). |
 
-## Start
+## Deploy on Vercel
 
-Node 22.13 or newer.
+1. **Database.** In the Vercel project: Storage, Create, Neon (Postgres), connect it to the project. That sets `DATABASE_URL`. Lookly creates its tables on first use.
+2. **Google OAuth client.** In Google Cloud Console: create a project and enable the Gmail API.
+   - OAuth consent screen: add the scope `gmail.readonly`, and set the publishing status to **In production**. In *Testing*, Google expires the refresh token after 7 days and the daily sync stops. An unverified app for your own use shows a warning screen once; that is expected.
+   - Credentials: create an OAuth client of type **Web application** with these redirect URIs:
+     - `https://<your-domain>/oauth/callback`
+     - `http://localhost:4747/oauth/callback` (for the Mac)
+3. **Environment variables** (Production):
+
+   | Name | Value |
+   |---|---|
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | from step 2 |
+   | `OWNER_EMAIL` | the one Google address allowed to sign in |
+   | `LOOKLY_SECRET` | 32+ random characters (`openssl rand -base64 32`). Encrypts the Gmail token and signs the session. Changing it signs you out and means connecting Gmail again. |
+   | `CRON_SECRET` | another random string. Vercel Cron sends it; without it the cron route refuses every call. |
+   | `PUBLIC_URL` | optional, e.g. `https://lookly.example.com`, if the redirect URI should not follow the request's host |
+
+4. **Deploy**, sign in, then in Settings: import your tracker (the OCE `.xlsx` or a CSV), connect Gmail, pin your answers.
+
+The cron runs at 13:15 UTC (`vercel.json`). A Vercel function stops after 60 seconds, so a run reads for 45 and leaves the rest to the next. The first sync covers 220 days and takes several runs; **Sync now** keeps going until it is done.
+
+## On your Mac (auto-apply)
+
+Node 22.
 
 ```bash
 npm install
+vercel link && vercel env pull .env   # same database and Google client as the hosted app
 npm run build
-npm start          # http://127.0.0.1:4747
+npm start                             # http://localhost:4747
 ```
 
-For development, `npm run dev` runs the API with reload and Vite on http://127.0.0.1:5173.
+`npm run dev` runs the API with reload and Vite on http://localhost:5173.
 
-Then, in Settings:
-
-1. **Import** your current tracker, so history from before Gmail is connected is kept.
-2. **Connect Gmail.** In Google Cloud Console: create a project, enable the Gmail API, set the OAuth consent screen's publishing status to **In production** (in *Testing*, Google expires the token after 7 days and the daily sync stops; an unverified app for your own use only shows a warning screen once), create an OAuth client of type **Desktop app**, and download its JSON. Add that file in Settings and press Connect. The client you made for jev works too.
-3. **Pin your answers** to identity questions.
-4. **Point Lookly at jev**: the path of your jev-job-search checkout. It needs the `amend` command (branch `claude/review-amend`), see below.
-
-## The daily sync
-
-While Lookly is running it syncs once a day at the time you pick (08:15 by default) and catches up if a day was missed. Each run starts a day before the last good one, so nothing falls between two runs. If Lookly is not usually open, schedule the command instead:
-
-```bash
-# crontab -e
-15 8 * * *  cd /path/to/lookly && npm run sync
-```
+Then set the jev checkout path in Settings. It needs jev's `amend` command (branch `claude/review-amend`), see below. With a shared database the Mac does not run its own daily sync; the cron does. With no `DATABASE_URL` at all, Lookly keeps its own data in `data/` (embedded Postgres) and syncs once a day while it runs; `npm run sync` from cron or launchd covers days it is closed.
 
 How an email is read:
 
@@ -67,19 +79,24 @@ Limits worth knowing:
 
 ## Privacy and safety
 
-- The server listens on 127.0.0.1 only, rejects unknown Host headers, and takes changes only from its own page (Origin check, JSON only).
-- The Gmail refresh token is in `data/gmail.json`, readable by your user only. jev keeps its token in the macOS Keychain; a file is the portable trade-off here. Anyone who can read your home folder can read your mail through it, so keep `data/` out of synced folders.
-- `data/` and any `.xlsx` are git-ignored.
+- Hosted: every route needs the owner's signed session cookie (HttpOnly, Secure, SameSite=Lax, 30 days), except the cron route, which needs `CRON_SECRET`. Changes must come from the app's own origin. Auto-apply routes do not exist there.
+- Local: the server listens on 127.0.0.1 only, rejects unknown Host headers, and takes changes only from its own page.
+- The Gmail refresh token is stored encrypted (AES-256-GCM, key from `LOOKLY_SECRET`). Anyone with both the database and that secret can read your job mail, so treat them like a password. Disconnecting in Settings revokes the token at Google.
+- `data/`, `.env` and any `.xlsx` are git-ignored.
 
 ## Code
 
 ```
+api/index.ts     the Vercel function: every /api, /auth and /oauth request
 server/
-  index.ts       HTTP API, OAuth callback, static files, the daily scheduler
+  app.ts         routes, sign-in, request checks (shared by Vercel and the Mac)
+  index.ts       the Mac server: app.ts, static files, the local scheduler
+  db.ts          Neon (DATABASE_URL) or embedded PGlite, schema, encryption
+  auth.ts        the session cookie and the cron secret
   classify.ts    what an email says, which company and role, which application
   sync.ts        the daily run
   tracker.ts     applications, events, inbox, status rules
-  gmail.ts       read-only Gmail: OAuth with PKCE, search, metadata
+  gmail.ts       Google sign-in and read-only Gmail: OAuth with PKCE, search, metadata
   importer.ts    .xlsx and .csv import
   jev.ts         the bridge to jev-job-search
   sensitive.ts   identity and work questions, pinned answers

@@ -4,8 +4,8 @@
  * so importing the same file twice changes nothing.
  */
 import { unzipSync, strFromU8 } from "fflate";
-import { open, tx, type EventKind, type Stage, type Status } from "./db.ts";
-import { addEvent, createApplication, restand } from "./tracker.ts";
+import { tx, type EventKind, type Stage, type Status } from "./db.js";
+import { addEvent, createApplication, restand } from "./tracker.js";
 
 export type Row = Record<string, string>;
 
@@ -117,25 +117,21 @@ const pick = (r: Row, ...names: string[]) => {
 
 const gmailId = (url: string) => /#(?:all|inbox|search\/[^/]+)\/([0-9a-f]{10,})/i.exec(url)?.[1] ?? null;
 
-export function importRows(rows: Row[]): { added: number; skipped: number } {
-  let added = 0;
-  let skipped = 0;
-  tx(() => {
-    const exists = open().prepare("SELECT id FROM applications WHERE lower(company) = lower(?) AND lower(role) = lower(?) AND COALESCE(job_id, '') = ?");
+export async function importRows(rows: Row[]): Promise<{ added: number; skipped: number }> {
+  return tx(async (d) => {
+    let added = 0;
+    let skipped = 0;
     for (const r of rows) {
       const company = pick(r, "Company");
       const role = pick(r, "Role", "Role / Title", "Title", "Position");
-      if (!company || !role) {
-        skipped++;
-        continue;
-      }
       // The OCE tracker keeps a matched offer as its own row: it is not an application.
-      if (/matched offer/i.test(pick(r, "Record type"))) {
+      if (!company || !role || /matched offer/i.test(pick(r, "Record type"))) {
         skipped++;
         continue;
       }
       const jobId = pick(r, "Job ID") || null;
-      if (exists.get(company, role, jobId ?? "")) {
+      const exists = await d.query("SELECT id FROM applications WHERE lower(company) = lower(?) AND lower(role) = lower(?) AND COALESCE(job_id, '') = ?", [company, role, jobId ?? ""]);
+      if (exists.length) {
         skipped++;
         continue;
       }
@@ -143,26 +139,29 @@ export function importRows(rows: Row[]): { added: number; skipped: number } {
       const applied = toDate(pick(r, "Application date", "Applied On", "Date applied"));
       const updated = toDate(pick(r, "Update date", "Updated"));
       const pay = Number(pick(r, "Historical SWE intern median USD/hr", "Pay"));
-      const id = createApplication({
-        company,
-        role,
-        job_id: jobId,
-        location: pick(r, "Location") || null,
-        url: pick(r, "Job Link", "URL") || null,
-        source: "import",
-        status: m.status,
-        stage: m.stage,
-        applied_at: applied,
-        updated_at: updated ?? applied,
-        notes: pick(r, "Notes") || null,
-        pay_hourly: Number.isFinite(pay) && pay > 0 ? pay : null,
-      });
+      const id = await createApplication(
+        {
+          company,
+          role,
+          job_id: jobId,
+          location: pick(r, "Location") || null,
+          url: pick(r, "Job Link", "URL") || null,
+          source: "import",
+          status: m.status,
+          stage: m.stage,
+          applied_at: applied,
+          updated_at: updated ?? applied,
+          notes: pick(r, "Notes") || null,
+          pay_hourly: Number.isFinite(pay) && pay > 0 ? pay : null,
+        },
+        d,
+      );
       const source = pick(r, "Source email");
-      if (applied || source) addEvent(id, { kind: "applied", at: applied ?? updated ?? new Date().toISOString().slice(0, 10), gmail_id: gmailId(source), detail: "imported" });
-      if (m.event && updated) addEvent(id, { kind: m.event, at: updated, gmail_id: gmailId(pick(r, "Update email")), detail: `imported: ${pick(r, "Status")}` });
-      restand(id);
+      if (applied || source) await addEvent(id, { kind: "applied", at: applied ?? updated ?? new Date().toISOString().slice(0, 10), gmail_id: gmailId(source), detail: "imported" }, d);
+      if (m.event && updated) await addEvent(id, { kind: m.event, at: updated, gmail_id: gmailId(pick(r, "Update email")), detail: `imported: ${pick(r, "Status")}` }, d);
+      await restand(id, d);
       added++;
     }
+    return { added, skipped };
   });
-  return { added, skipped };
 }

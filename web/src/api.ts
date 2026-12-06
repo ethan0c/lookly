@@ -27,16 +27,21 @@ export type Application = {
 export type Event = { id: number; application_id: number; kind: string; at: string; subject: string | null; sender: string | null; gmail_id: string | null; detail: string | null };
 export type Known = { id: number; company: string; role: string; job_id: string | null };
 export type InboxItem = { gmail_id: string; sender: string; sender_name: string; subject: string; snippet: string; received_at: string; kind: Kind | null; company: string | null; role: string | null; application_id: number | null; reason: string; candidates: Known[] };
-export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; error: string | null };
+export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null };
+export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; more: boolean };
+
+/** Thrown when the hosted app wants a sign-in. */
+export class SignInNeeded extends Error {}
 export type AppState = {
+  mode: "hosted" | "local";
+  owner: string | null;
   gmail: { email: string; connectedAt: string } | null;
   hasClient: boolean;
   syncing: boolean;
   settings: { syncTime: string; autoSync: boolean; firstRunDays: number; lastGoodSync: string | null; pinned: Record<string, string> };
   runs: SyncRun[];
-  jev: { path: string; found: boolean; profile: boolean; queue: boolean; amend: boolean };
+  jev: { path: string; found: boolean; profile: boolean; queue: boolean; amend: boolean } | null;
   pendingInbox: number;
-  redirect: string;
 };
 export type Stats = {
   total: number;
@@ -86,6 +91,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   });
   const text = await res.text();
   const data = text ? (() => { try { return JSON.parse(text); } catch { return text; } })() : null;
+  if (res.status === 401) throw new SignInNeeded("Sign in first.");
   if (!res.ok) throw new Error((data && typeof data === "object" && "error" in data ? (data as { error: string }).error : null) ?? `Request failed (${res.status})`);
   return data as T;
 }
@@ -94,6 +100,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 export function useData<T>(path: string | null, every?: number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [signIn, setSignIn] = useState(false);
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
   const load = useCallback(async () => {
@@ -105,7 +112,10 @@ export function useData<T>(path: string | null, every?: number) {
         setError(null);
       }
     } catch (e) {
-      if (live.current) setError((e as Error).message);
+      if (live.current) {
+        setError((e as Error).message);
+        setSignIn(e instanceof SignInNeeded);
+      }
     } finally {
       if (live.current) setLoading(false);
     }
@@ -121,7 +131,7 @@ export function useData<T>(path: string | null, every?: number) {
       clearInterval(t);
     };
   }, [load, every]);
-  return { data, error, loading, reload: load, setData };
+  return { data, error, loading, signIn, reload: load, setData };
 }
 
 /** Waits for a jev task to finish. */
@@ -132,4 +142,17 @@ export async function waitTask(id: string, onTick?: (t: Task) => void): Promise<
     if (t.state !== "running") return t;
     await new Promise((r) => setTimeout(r, 1200));
   }
+}
+
+/** Reads Gmail until the sync says it has read everything (a first sync on Vercel takes several runs). */
+export async function syncAll(onStep?: (total: SyncResult) => void): Promise<SyncResult> {
+  const total: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, more: false };
+  for (let i = 0; i < 40; i++) {
+    const r = await api<SyncResult>("/api/sync", { method: "POST" });
+    for (const k of ["scanned", "added", "updated", "pending", "ignored"] as const) total[k] += r[k];
+    total.more = r.more;
+    onStep?.(total);
+    if (!r.more) break;
+  }
+  return total;
 }

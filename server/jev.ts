@@ -14,17 +14,20 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { DATA_DIR, JEV } from "./config.ts";
-import { getSetting } from "./db.ts";
-import { open } from "./db.ts";
-import { addEvent, createApplication } from "./tracker.ts";
-import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.ts";
+import { DATA_DIR, JEV } from "./config.js";
+import { getSetting, one } from "./db.js";
+import { addEvent, createApplication } from "./tracker.js";
+import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.js";
 
-export const jevPath = () => getSetting("jevPath", JEV.defaultPath);
-const runs = () => path.join(jevPath(), "data", "runs");
+/** Read once per request from the settings, then used synchronously. */
+let root = JEV.defaultPath as string;
+export async function loadJevPath(): Promise<string> {
+  root = await getSetting("jevPath", JEV.defaultPath as string);
+  return root;
+}
+const runs = () => path.join(root, "data", "runs");
 
 export function jevState() {
-  const root = jevPath();
   return {
     path: root,
     found: existsSync(path.join(root, "package.json")) && existsSync(path.join(root, "src", "cli.ts")),
@@ -51,7 +54,7 @@ const Entry = z
 export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; ready: boolean | null; postedAt: string | null };
 
 export function queue(): QueueJob[] {
-  const file = path.join(jevPath(), "data", "queue.json");
+  const file = path.join(root, "data", "queue.json");
   if (!existsSync(file)) return [];
   const raw = z.object({ entries: z.array(z.unknown()) }).parse(JSON.parse(readFileSync(file, "utf8")));
   const out: QueueJob[] = [];
@@ -152,14 +155,14 @@ export type Review = {
 /** Confidence below which jev's choice is shown as unsure. */
 const UNSURE = 0.8;
 
-export function review(jobId: string): Review {
+export async function review(jobId: string): Promise<Review> {
   if (!/^[\w.-]+$/.test(jobId)) throw new Error("Not a job id.");
   const planFile = path.join(runs(), `${jobId}.plan.json`);
   const reportFile = path.join(runs(), `${jobId}.report.json`);
   if (!existsSync(planFile) || !existsSync(reportFile)) throw new Error("This job has not been prepared yet.");
   const { dump, plan } = Plan.parse(JSON.parse(readFileSync(planFile, "utf8")));
   const r = Report.parse(JSON.parse(readFileSync(reportFile, "utf8")));
-  const pinned = getSetting<Record<string, string>>("pinned", {});
+  const pinned = await getSetting<Record<string, string>>("pinned", {});
   const fields: ReviewField[] = plan.fields.map((p, i) => {
     const d = dump.fields.find((f) => f.selector === p.selector) ?? dump.fields.find((f) => f.id === p.id);
     const shown = r.fields[i]?.shown ?? "";
@@ -235,16 +238,17 @@ function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: nu
   };
   child.stdout.on("data", take);
   child.stderr.on("data", take);
-  child.on("close", (code) => {
+  child.on("close", async (code) => {
     clearTimeout(timer);
+    try {
+      if (after) t.result = await after({ ...t, state: code === 0 ? "done" : "failed" });
+    } catch (err) {
+      t.output += `\n${err instanceof Error ? err.message : String(err)}`;
+      code = 1;
+    }
+    // The task reads as finished only once its result is on record.
     t.state = code === 0 ? "done" : "failed";
     t.finishedAt = new Date().toISOString();
-    try {
-      if (after) t.result = after(t);
-    } catch (err) {
-      t.state = "failed";
-      t.output += `\n${err instanceof Error ? err.message : String(err)}`;
-    }
     busy = null;
   });
   child.on("error", (err) => {
@@ -267,9 +271,9 @@ export function prepare(jobId: string): Task {
 export const Edit = z.object({ selector: z.string().min(1), value: z.string() });
 
 /** Writes the person's answers through jev. Each value is checked against the field's own options first. */
-export function amend(jobId: string, edits: z.infer<typeof Edit>[]): Task {
+export async function amend(jobId: string, edits: z.infer<typeof Edit>[]): Promise<Task> {
   if (!jevState().amend) throw new Error("This jev checkout has no amend command. Update jev-job-search to the branch with it (claude/review-amend).");
-  const r = review(safeId(jobId));
+  const r = await review(safeId(jobId));
   const values = edits.map((e) => {
     const f = r.fields.find((x) => x.selector === e.selector);
     if (!f) throw new Error("A field you changed is no longer on the form. Prepare it again.");
@@ -297,21 +301,21 @@ export function amend(jobId: string, edits: z.infer<typeof Edit>[]): Task {
  * Sends a form through jev's own submit, which refuses unless the form is ready. The application goes
  * on Lookly's record only once jev's queue says it was applied: a click is not an application.
  */
-export function send(jobId: string, confirmed: string[]): Task {
+export async function send(jobId: string, confirmed: string[]): Promise<Task> {
   const job = queue().find((j) => j.id === safeId(jobId));
   if (!job) throw new Error("That job is not in jev's queue.");
-  const r = review(jobId);
+  const r = await review(jobId);
   // The review screen's own rule, checked again here: every sensitive or doubtful field was looked at by the person.
   const unseen = r.fields.filter((f) => r.mustConfirm.includes(f.selector) && !confirmed.includes(f.selector));
   if (unseen.length) throw new Error(`Confirm these first: ${unseen.map((f) => f.label.slice(0, 40)).join("; ")}`);
   if (!r.ready) throw new Error(`jev does not consider this form ready: ${r.reason ?? "fields are still open"}. Fix them first.`);
-  return runJev(jobId, "send", ["submit", jobId], JEV.stepTimeoutMs, () => {
+  return runJev(jobId, "send", ["submit", jobId], JEV.stepTimeoutMs, async () => {
     const now = queue().find((j) => j.id === jobId);
     if (now?.status !== "applied") return { applied: false, status: now?.status ?? "unknown" };
     const at = new Date().toISOString();
-    const existing = open().prepare("SELECT id FROM applications WHERE jev_id = ?").get(jobId) as { id: number } | undefined;
-    const id = existing?.id ?? createApplication({ company: job.company, role: job.title, url: job.url, location: job.location || null, source: "jev", applied_at: at.slice(0, 10), jev_id: jobId });
-    addEvent(id, { kind: "applied", at, detail: "sent through jev after your review" });
+    const existing = await one<{ id: number }>("SELECT id FROM applications WHERE jev_id = ?", [jobId]);
+    const id = existing?.id ?? (await createApplication({ company: job.company, role: job.title, url: job.url, location: job.location || null, source: "jev", applied_at: at.slice(0, 10), jev_id: jobId }));
+    await addEvent(id, { kind: "applied", at, detail: "sent through jev after your review" });
     return { applied: true, applicationId: id };
   });
 }

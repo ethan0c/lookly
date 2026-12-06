@@ -7,7 +7,37 @@ type Filter = "prepared" | "queued" | "all";
 const QUEUED = new Set(["queued", "needs_review"]);
 
 export function AutoApply({ state }: { state: AppState | null }) {
-  const q = useData<{ state: AppState["jev"]; jobs: QueueJob[]; active: Task | null }>("/api/jev/queue", 10000);
+  if (state?.mode === "hosted") return <OnYourMac />;
+  return <AutoApplyLocal state={state} />;
+}
+
+function OnYourMac() {
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <div className="page-title">Auto-apply</div>
+          <div className="page-sub">This part runs on your Mac.</div>
+        </div>
+      </div>
+      <div className="card">
+        <div className="card-body" style={{ padding: 28, maxWidth: 640 }}>
+          <div className="row" style={{ gap: 10, marginBottom: 8 }}>
+            <Wand2 size={18} />
+            <div className="card-title" style={{ fontSize: 16 }}>Open Lookly on your Mac to review and send forms</div>
+          </div>
+          <p className="muted" style={{ marginBottom: 14 }}>
+            jev fills forms in Chrome on your computer, so the review happens there too. Your Mac uses this same database, so every application you send shows up here.
+          </p>
+          <div className="log" style={{ maxHeight: "none" }}>{"cd lookly\nvercel env pull .env   # once: the same database and keys\nnpm run dev            # then open http://localhost:5173/apply"}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AutoApplyLocal({ state }: { state: AppState | null }) {
+  const q = useData<{ state: NonNullable<AppState["jev"]>; jobs: QueueJob[]; active: Task | null }>("/api/jev/queue", 10000);
   const [filter, setFilter] = useState<Filter>("prepared");
   const [search, setSearch] = useState("");
   const [sel, setSel] = useState<string | null>(null);

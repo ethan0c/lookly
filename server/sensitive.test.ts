@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agrees, categoryOf, suggestion } from "./sensitive.ts";
+import { agrees, categoryOf, suggestion } from "./sensitive.js";
 
 test("names the sensitive category of a question", () => {
   assert.equal(categoryOf({ label: "Gender" }), "gender");

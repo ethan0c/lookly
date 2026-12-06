@@ -22,14 +22,13 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
   const [jevPath, setJevPath] = useState("");
   const [over, setOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const clientRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!state) return;
     setPinned(state.settings.pinned);
     setSyncTime(state.settings.syncTime);
     setDays(state.settings.firstRunDays);
-    setJevPath(state.jev.path);
+    if (state.jev) setJevPath(state.jev.path);
   }, [state]);
 
   useEffect(() => {
@@ -43,16 +42,6 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
     try {
       await api("/api/settings", { method: "POST", body });
       toast(msg);
-      reload();
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-
-  const uploadClient = async (file: File) => {
-    try {
-      await api("/api/gmail/client", { method: "POST", body: { json: await file.text() } });
-      toast("Google client saved");
       reload();
     } catch (e) {
       toast((e as Error).message, true);
@@ -89,7 +78,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
       <div className="page-head">
         <div>
           <div className="page-title">Settings</div>
-          <div className="page-sub">Everything here stays on this computer, in Lookly's data folder.</div>
+          <div className="page-sub">{state.mode === "hosted" ? `Signed in as ${state.owner}. Your data is in this project's Postgres database.` : "Running on your Mac."}</div>
         </div>
       </div>
 
@@ -127,25 +116,24 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                 </div>
               ) : (
                 <>
-                  <ol className="steps">
-                    <li>
-                      In Google Cloud Console, create a project, enable the <b>Gmail API</b>, and set the OAuth consent screen to <b>In production</b>. In <i>Testing</i>, Google expires access after 7 days and the daily sync stops. Google shows an "unverified app" warning once; continue past it, it is your own app.
-                    </li>
-                    <li>
-                      Create an OAuth client of type <b>Desktop app</b> and download its JSON. (The one you made for jev works too.)
-                    </li>
-                    <li>Add the file here, then connect.</li>
-                  </ol>
-                  <div className="row">
-                    <input ref={clientRef} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && uploadClient(e.target.files[0])} />
-                    <button className="btn" onClick={() => clientRef.current?.click()}>
-                      <FileUp /> {state.hasClient ? "Replace client file" : "Add client file"}
-                    </button>
-                    <button className="btn primary" disabled={!state.hasClient} onClick={connect}>
-                      Connect Gmail
-                    </button>
-                    {state.hasClient && <span className="tag good">Client added</span>}
-                  </div>
+                  {!state.hasClient ? (
+                    <div className="banner warn">
+                      <CircleAlert />
+                      <div className="grow">
+                        <b>Google sign-in is not configured.</b> Set <span className="code">GOOGLE_CLIENT_ID</span> and <span className="code">GOOGLE_CLIENT_SECRET</span>
+                        {state.mode === "hosted" ? " in the Vercel project's environment variables, then redeploy." : " in .env (or run vercel env pull .env), then restart."} The README has the Google Cloud steps.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="row">
+                      <button className="btn primary" onClick={connect}>
+                        <Mail /> Connect Gmail
+                      </button>
+                      <span className="faint" style={{ fontSize: 12.5 }}>
+                        Google asks once for read-only access to your mail. First set the OAuth consent screen to <b>In production</b>: in Testing, Google cuts access after 7 days.
+                      </span>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -156,22 +144,35 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <RefreshCw size={16} /> Daily sync
               </div>
-              <div className="set-desc">Runs once a day while Lookly is open, and catches up when you open it after a missed day. Each run starts a day before the last one, so nothing falls through.</div>
+              <div className="set-desc">
+                {state.mode === "hosted"
+                  ? "Vercel runs it once a day. A run reads for up to 45 seconds; a long first sync finishes over several runs, or press Sync now."
+                  : "Runs once a day while Lookly is open, and catches up when you open it after a missed day."}{" "}
+                Each run starts a day before the last one, so nothing falls through.
+              </div>
             </div>
             <div className="stack">
               <div className="row">
                 <button className={`switch ${s.autoSync ? "on" : ""}`} role="switch" aria-checked={s.autoSync} aria-label="Daily sync" onClick={() => save({ autoSync: !s.autoSync })} />
-                <span>Sync every day at</span>
-                <input type="time" className="input" style={{ width: 120 }} value={syncTime} onChange={(e) => setSyncTime(e.target.value)} onBlur={() => syncTime !== s.syncTime && save({ syncTime })} />
+                {state.mode === "hosted" ? (
+                  <span>Sync every day (Vercel Cron, 13:15 UTC; change it in vercel.json)</span>
+                ) : (
+                  <>
+                    <span>Sync every day at</span>
+                    <input type="time" className="input" style={{ width: 120 }} value={syncTime} onChange={(e) => setSyncTime(e.target.value)} onBlur={() => syncTime !== s.syncTime && save({ syncTime })} />
+                  </>
+                )}
               </div>
               <div className="row">
                 <span className="muted">The first sync looks back</span>
                 <input type="number" className="input num" style={{ width: 80 }} min={1} max={730} value={days} onChange={(e) => setDays(Number(e.target.value))} onBlur={() => days !== s.firstRunDays && save({ firstRunDays: days })} />
                 <span className="muted">days</span>
               </div>
-              <div className="faint" style={{ fontSize: 12.5 }}>
-                Lookly closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Lookly folder.
-              </div>
+              {state.mode === "local" && (
+                <div className="faint" style={{ fontSize: 12.5 }}>
+                  Lookly closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Lookly folder.
+                </div>
+              )}
               {state.runs.length > 0 && (
                 <table className="t" style={{ marginTop: 6, fontSize: 12.5 }}>
                   <thead>
@@ -187,7 +188,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                     {state.runs.map((r) => (
                       <tr key={r.id} style={{ cursor: "default" }}>
                         <td>
-                          {ago(r.started_at)} <span className="faint">· {r.trigger}</span>
+                          {ago(r.started_at)} <span className="faint">· {r.trigger}{r.more ? " · more to read" : ""}</span>
                           {r.error && (
                             <div style={{ color: "var(--s-rejected)" }} className="row">
                               <CircleAlert size={12} /> {r.error}
@@ -233,6 +234,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
             </div>
           </div>
 
+          {state.jev && (() => { const jev = state.jev; return (
           <div className="set-row">
             <div>
               <div className="set-title row">
@@ -248,13 +250,14 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                 </button>
               </div>
               <div className="row wrap" style={{ gap: 6 }}>
-                <Status ok={state.jev.found} label="Checkout found" />
-                <Status ok={state.jev.profile} label="Profile set up" />
-                <Status ok={state.jev.queue} label="Queue exists" />
-                <Status ok={state.jev.amend} label="Supports edits (amend)" />
+                <Status ok={jev.found} label="Checkout found" />
+                <Status ok={jev.profile} label="Profile set up" />
+                <Status ok={jev.queue} label="Queue exists" />
+                <Status ok={jev.amend} label="Supports edits (amend)" />
               </div>
             </div>
           </div>
+          ); })()}
 
           <div className="set-row">
             <div>

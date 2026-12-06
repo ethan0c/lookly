@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { companyOf, decide, kindOf, roleOf, type Mail } from "./classify.ts";
+import { companyOf, decide, kindOf, roleOf, type Mail } from "./classify.js";
 
 const mail = (over: Partial<Mail>): Mail => ({ id: "m1", from: "no-reply@us.greenhouse-mail.io", fromName: "", subject: "", snippet: "", receivedAt: Date.parse("2026-11-01"), ...over });
 
