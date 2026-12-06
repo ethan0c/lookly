@@ -159,7 +159,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
 
           {(section === "mail" || section === "data") && !state && (
             <div className="card">
-              <div className="card-body" style={{ padding: "4px 24px" }}>
+              <div className="card-body" style={{ padding: "4px var(--pad)" }}>
                 {[0, 1, 2].map((i) => (
                   <div key={i} className="set-row">
                     <div className="stack" style={{ gap: 9 }}>
@@ -175,7 +175,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
 
           {section === "mail" && state && (
             <div className="card">
-              <div className="card-body" style={{ padding: "4px 24px" }}>
+              <div className="card-body" style={{ padding: "4px var(--pad)" }}>
                 <Row icon={Mail} title="Gmail" desc="Read-only: Lookly never sends, changes or deletes mail." more={state.ai.enabled ? "It reads the sender, subject and preview of each search hit, and the text of the ones that look like job mail. The text is read once and not stored." : "It reads the sender, subject and Gmail's short preview of job emails, never the body."}>
                   {state.gmail ? (
                     <div className="row between">
@@ -298,7 +298,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
 
           {section === "data" && state && (
             <div className="card">
-              <div className="card-body" style={{ padding: "4px 24px" }}>
+              <div className="card-body" style={{ padding: "4px var(--pad)" }}>
                 <Row icon={FileUp} title="Import" desc="Bring in the tracker you already keep." more="The OCE Job Tracker workbook, or any CSV with Company and Role columns. Importing twice adds nothing twice.">
                   <input ref={fileRef} type="file" accept=".xlsx,.csv" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
                   <div

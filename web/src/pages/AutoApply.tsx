@@ -644,7 +644,7 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
             {blocker ?? "Ready to send"}
           </div>
         </div>
-        <div className="grow" />
+        <div className="actionbar-buttons">
         {changed.length > 0 && (
           <button className="btn ghost" disabled={running} onClick={() => setEdits({})}>
             Undo changes
@@ -665,11 +665,12 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
           {task?.step === "amend" && task.state === "running" ? <Loader2 className="spin" /> : <PenLine />}
           Write {changed.length || ""} change{changed.length === 1 ? "" : "s"} to form
         </button>
-        <button className="btn primary lg" disabled={running || !!blocker} title={blocker ?? undefined} onClick={send}>
+        <button className="btn primary" disabled={running || !!blocker} title={blocker ?? undefined} onClick={send}>
           {task?.step === "send" && task.state === "running" ? <Loader2 className="spin" /> : <Send />}
           Send application
           <ArrowRight />
         </button>
+        </div>
       </div>
     </>
   );
@@ -781,7 +782,7 @@ function FieldRow({ f, value, changed, mustConfirm, confirmed, onChange, onConfi
             ))}
           </select>
         ) : f.kind === "checkbox" ? (
-          <div className="seg">
+          <div className="choice">
             <button className={value === "true" ? "on" : ""} onClick={() => onChange("true")}>
               Checked
             </button>

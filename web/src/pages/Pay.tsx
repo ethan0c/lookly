@@ -2,88 +2,99 @@ import { useRef, useState } from "react";
 import { ChevronRight, ExternalLink, Plus, Search, Star, Trash2 } from "../icons";
 import { ComparePanel } from "./Compare";
 import { api, useData, type CompData, type Compensation, type Employment, type Housing, type Offer } from "../api";
-import { fmtDate, fmtGap, keepTitle, SkelTable, TYPE_LABEL, useToast } from "../ui";
+import { fmtDate, fmtGap, keepTitle, SkelRows, TYPE_LABEL, useToast } from "../ui";
+import { CoLogo } from "../art";
 
-const usd = (n: number | null, c = "USD") => (n === null ? <span className="faint">—</span> : `${c === "USD" ? "$" : `${c} `}${Math.round(n * 100) / 100 >= 1000 ? Math.round(n).toLocaleString() : Math.round(n * 100) / 100}`);
 const TYPES: Employment[] = ["internship", "full_time", "contract"];
 
+/** A figure as people say it: "$61.06/hr", "$201k/yr". Other currencies keep their code. */
+function money(n: number, type: Employment, currency = "USD"): string {
+  const pre = currency === "USD" ? "$" : `${currency} `;
+  if (type === "full_time") return `${pre}${Math.round(n / 1000)}k/yr`;
+  return `${pre}${n % 1 ? n.toFixed(2) : n}/hr`;
+}
+
 /**
- * The headline figure of a row. When it is old, undated or thinly sourced, the projection for the
- * coming summer is shown in the accent colour, with the figure on file beneath it.
+ * What the job pays. When the figure is old, undated or thinly sourced, the projection for the coming
+ * summer leads, in the accent colour, and the figure on file is the line under it.
  */
-function Headline({ c, value }: { c: Compensation; value: number | null }) {
+function Paid({ c, value, type }: { c: Compensation; value: number | null; type: Employment }) {
+  if (value === null) return <span className="faint">Not known</span>;
   const p = c.projected;
-  if (!p || value === null) return <b>{usd(value, c.currency)}</b>;
+  if (!p)
+    return (
+      <>
+        <div className="pay-big">{money(value, type, c.currency)}</div>
+        <div className="pay-under">{c.year ? `${c.year} figure` : "Year not given"}</div>
+      </>
+    );
   return (
-    <span className="stack" style={{ gap: 2, alignItems: "flex-end" }} title={`Projected for ${p.year}. ${p.why}`}>
-      <span className="pay-projected">
-        ≈ {usd(p.amount, c.currency)}
-        <span className="pay-tag">projected {p.year}</span>
-      </span>
-      {p.amount !== value && <span className="faint" style={{ fontSize: 11.5 }}>{usd(value, c.currency)} on file</span>}
+    <span title={`Projected for ${p.year}. ${p.why}`}>
+      <div className="pay-big projected">≈ {money(p.amount, type, c.currency)}</div>
+      <div className="pay-under">
+        Projected for {p.year}
+        {p.amount !== value ? `, ${money(value, type, c.currency)} on file` : ""}
+      </div>
     </span>
   );
 }
+
 /**
  * What a figure leaves after rent and everyday spending where the job is, perks counted. Green, with
- * the gap, when it beats the person's best offer of the same kind.
+ * the gap in words, when it beats the person's best offer of the same kind.
  */
 function Kept({ c }: { c: Compensation }) {
   const k = c.keep;
-  if (!k) return <span className="faint">—</span>;
+  if (!k) return <span className="faint">Not known</span>;
   const better = (c.vs ?? 0) > 0;
-  const text = k.unit === "hour" ? `$${k.amount.toFixed(2)}` : `$${Math.round(k.amount / 1000)}k`;
+  const amount = k.unit === "hour" ? `$${k.amount.toFixed(2)}/hr` : `$${Math.round(k.amount / 1000)}k/yr`;
+  const gap = c.vs === null || c.offer ? null : `${fmtGap(Math.abs(c.vs), k.unit).replace("+", "")} ${c.vs >= 0 ? "more" : "less"} than your offer`;
   return (
-    <span className="keep" title={keepTitle(k, c.vs)}>
-      <span className={better ? "pay-better" : c.offer ? "" : "muted"}>
-        {text}
-        {k.unit === "hour" ? "/hr" : "/yr"}
-      </span>
-      <small className={better ? "pay-better" : "faint"}>{c.vs === null ? (k.known ? k.place : "US average") : `${fmtGap(c.vs, k.unit)} vs offer`}</small>
+    <span title={keepTitle(k, c.vs)}>
+      <div className={`pay-mid${better ? " pay-better" : ""}`}>{amount}</div>
+      <div className={`pay-under${better ? " pay-better" : ""}`}>{gap ?? (k.known ? `In ${k.place}` : "At US-average costs")}</div>
     </span>
   );
 }
 
-/** Perks on file, in a few words each. */
-function Perks({ c }: { c: Compensation }) {
+/** Perks on file as a short sentence, not a row of tags. */
+function perksOf(c: Compensation): string | null {
   const list = [
     c.housing === "provided" && "Housing provided",
     c.housing === "home" && "Living at home",
-    c.housing === "stipend" && c.housing_value && `$${Math.round(c.housing_value).toLocaleString()} housing`,
+    c.housing === "stipend" && c.housing_value && `$${Math.round(c.housing_value).toLocaleString()} for housing`,
     c.housing === "none" && "No housing",
-    c.signing && `$${Math.round(c.signing).toLocaleString()} signing`,
+    c.signing && `$${Math.round(c.signing).toLocaleString()} signing bonus`,
     c.perks,
   ].filter(Boolean) as string[];
-  if (!list.length) return <span className="faint">Not known</span>;
-  return (
-    <span>
-      {list.map((p) => (
-        <span key={p} className="perk" title={p}>
-          {p.length > 28 ? `${p.slice(0, 27)}…` : p}
-        </span>
-      ))}
-    </span>
-  );
+  return list.length ? list.join(". ") : null;
 }
 
-/** The offer everything is measured against, or how to set one. */
+/** The offer everything is measured against, in a dark band, or how to set one. */
 function OfferStrip({ offers }: { offers: Partial<Record<Employment, Offer>> | undefined }) {
   const list = Object.entries(offers ?? {}) as [Employment, Offer][];
   if (!list.length)
     return (
-      <div className="offer-strip none">
-        Add an offer made to you in Settings (or star a figure here) to see, in green, every figure that would leave you more once rent, everyday costs and perks in each city are counted.
+      <div className="offer-band none">
+        <div className="offer-band-text">Add an offer made to you in Settings, or star a figure here, to see in green every figure that would leave you more once rent, everyday costs and perks in each city are counted.</div>
       </div>
     );
   return (
-    <div className="offer-strip">
+    <div className="offer-band">
       {list.map(([type, o]) => (
-        <span key={type} title={keepTitle(o.keep, null)}>
-          Your {TYPE_LABEL[type].toLowerCase()} offer: <b>{o.company}</b>, {o.keep.unit === "hour" ? `$${o.amount}/hr` : `$${Math.round(o.amount / 1000)}k/yr`}, leaves about{" "}
-          <b>{o.keep.unit === "hour" ? `$${o.keep.amount.toFixed(2)}/hr` : `$${Math.round(o.keep.amount / 1000)}k/yr`}</b> after living costs {o.keep.known ? `in ${o.keep.place}` : "at US-average prices (add the offer's city in Settings for a closer figure)"}.
-        </span>
+        <div key={type} className="offer-band-item" title={keepTitle(o.keep, null)}>
+          <div className="offer-band-label">Your {TYPE_LABEL[type].toLowerCase()} offer</div>
+          <div className="offer-band-co">
+            {o.company}, {o.keep.unit === "hour" ? `$${o.amount}/hr` : `$${Math.round(o.amount / 1000)}k/yr`}
+          </div>
+          <div className="offer-band-text">
+            Leaves {o.keep.unit === "hour" ? `$${o.keep.amount.toFixed(2)}/hr` : `$${Math.round(o.keep.amount / 1000)}k/yr`} after living costs {o.keep.known ? `in ${o.keep.place}` : "at US-average prices. Add the offer's city in Settings for a closer figure"}.
+          </div>
+        </div>
       ))}
-      <span>Green figures would leave you more.</span>
+      <div className="offer-band-key">
+        <i /> Green figures would leave you more
+      </div>
     </div>
   );
 }
@@ -239,71 +250,68 @@ export function PayPage() {
   const groups = type ? ofType(type) : [];
   const missingHere = type ? missing.filter((m) => m.type === type) : [];
 
-  const row = (c: Compensation, type: Employment, extra?: { k: string; more: number }) => (
-    <tr key={c.id} style={{ cursor: "default" }} className={`hover-actions${(c.vs ?? 0) > 0 ? " row-better" : c.offer ? " row-offer" : ""}${extra ? "" : " sub-row"}`}>
-      <td>
-        <div className="row" style={{ gap: 6 }}>
-          {extra && extra.more > 0 ? (
-            <button className="btn sm icon ghost expand" aria-expanded={open.has(extra.k)} aria-label={`${extra.more} more figures for ${c.company}`} onClick={() => toggle(extra.k)}>
-              <ChevronRight style={{ transform: open.has(extra.k) ? "rotate(90deg)" : undefined }} />
-            </button>
-          ) : (
-            <span className="expand-gap" />
-          )}
-          <div>
-            {extra ? <b>{c.company}</b> : <span className="faint">Also on file</span>}
-            {extra && extra.more > 0 && <span className="faint" style={{ fontSize: 12 }}> +{extra.more}</span>}
-            {c.offer ? (
-              <div>
-                <span className="pay-tag offer">your offer</span>
+  // One line of the pay list: who, what it pays, what it leaves, the perks, and where the figure is from.
+  const line = (c: Compensation, type: Employment, extra?: { k: string; more: number }) => {
+    const role = [c.role, c.level].filter(Boolean).join(", ");
+    const perks = perksOf(c);
+    const value = type === "full_time" ? (c.total ?? c.base) : c.hourly;
+    return (
+      <div key={c.id} className={`pay-row hover-actions${extra ? "" : " sub"}${c.offer ? " offer" : ""}`}>
+        <div className="pay-who">
+          {extra ? <CoLogo name={c.company} size={40} /> : <span className="pay-indent" />}
+          <div style={{ minWidth: 0 }}>
+            <div className="pay-co">
+              <span>{extra ? c.company : "Also on file"}</span>
+              {!!c.offer && <span className="pay-mark">Your offer</span>}
+            </div>
+            <div className="pay-role" title={role}>
+              {role || "Role not given"}
+            </div>
+            {c.fit === "above" && (
+              <div className="pay-warn" title="A level above where a new graduate is hired, so it is not compared with your offer. Research again for the entry level.">
+                Above your level, so not compared
               </div>
-            ) : null}
+            )}
+            {extra && extra.more > 0 && (
+              <button className="link-btn pay-more" aria-expanded={open.has(extra.k)} onClick={() => toggle(extra.k)}>
+                {open.has(extra.k) ? "Hide" : `${extra.more} more figure${extra.more === 1 ? "" : "s"}`}
+                <ChevronRight style={{ transform: open.has(extra.k) ? "rotate(-90deg)" : "rotate(90deg)" }} />
+              </button>
+            )}
           </div>
         </div>
-      </td>
-      <td className="muted" style={{ maxWidth: 260 }}>
-        <div className="clamp-2" title={[c.role, c.level].filter(Boolean).join(" · ")}>
-          {[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}
+        <div className="pay-cell" title={type === "full_time" ? [c.base && `Base ${usdText(c.base)}`, c.stock && `Stock ${usdText(c.stock)}`, c.bonus && `Bonus ${usdText(c.bonus)}`].filter(Boolean).join(", ") : undefined}>
+          <Paid c={c} value={value} type={type} />
         </div>
-        {c.fit === "above" && (
-          <span className="pay-tag above" title="A level above where a new graduate is hired, so it is not compared with your offer. Research again for the entry level.">
-            above your level
-          </span>
-        )}
-      </td>
-      <td className="num" title={type === "full_time" ? [c.base && `Base ${usdText(c.base)}`, c.stock && `Stock ${usdText(c.stock)}`, c.bonus && `Bonus ${usdText(c.bonus)}`].filter(Boolean).join(" · ") : undefined}>
-        <Headline c={c} value={type === "full_time" ? (c.total ?? c.base) : c.hourly} />
-      </td>
-      <td className="num">
-        <Kept c={c} />
-      </td>
-      <td style={{ maxWidth: 170 }}>
-        <Perks c={c} />
-      </td>
-      <td style={{ minWidth: 140 }}>
-        {c.source_url ? (
-          <a href={c.source_url} target="_blank" rel="noreferrer noopener" className="pay-link row" style={{ gap: 4 }}>
-            {c.source_name ?? "Source"} <ExternalLink size={12} />
-          </a>
-        ) : (
-          (c.source_name ?? <span className="faint">No source</span>)
-        )}
-        <div className="faint" style={{ fontSize: 11.5, marginTop: 2 }} title={`${c.confidence} confidence · retrieved ${fmtDate(c.retrieved_at)}${c.location ? ` · ${c.location}` : ""}`}>
-          {[c.year ? String(c.year) : "No year", c.origin === "research" ? "AI research" : c.origin === "manual" ? "entered by you" : "imported"].join(" · ")}
+        <div className="pay-cell">
+          <Kept c={c} />
         </div>
-      </td>
-      <td>
-        <span className="row actions" style={{ gap: 2, justifyContent: "flex-end" }}>
+        <div className="pay-cell pay-perks" title={perks ?? undefined}>
+          {perks ?? <span className="faint">None on file</span>}
+        </div>
+        <div className="pay-cell">
+          {c.source_url ? (
+            <a href={c.source_url} target="_blank" rel="noreferrer noopener" className="pay-src">
+              {c.source_name ?? "Source"} <ExternalLink size={12} />
+            </a>
+          ) : (
+            <div className="pay-src">{c.source_name ?? <span className="faint">No source</span>}</div>
+          )}
+          <div className="pay-under" title={`${c.confidence} confidence, retrieved ${fmtDate(c.retrieved_at)}${c.location ? `, ${c.location}` : ""}`}>
+            {c.origin === "research" ? "Found by AI research" : c.origin === "manual" ? "Entered by you" : "Imported"}
+          </div>
+        </div>
+        <div className="pay-actions actions">
           <button className={`btn sm icon ghost${c.offer ? " on" : ""}`} aria-label={c.offer ? `${c.company} is not my offer` : `Mark ${c.company} as my offer`} title={c.offer ? "Your offer. Click to unmark." : "Mark as an offer made to me"} onClick={() => markOffer(c)}>
             <Star fill={c.offer ? "currentColor" : "none"} />
           </button>
           <button className="btn sm icon ghost" aria-label={`Remove ${c.company}`} onClick={() => remove(c)}>
             <Trash2 />
           </button>
-        </span>
-      </td>
-    </tr>
-  );
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="page">
@@ -329,7 +337,7 @@ export function PayPage() {
           ))}
         </div>
         {type && (
-          <div className="seg" role="group" aria-label="Order">
+          <div className="choice" role="group" aria-label="Order">
             <button className={order === "pay" ? "on" : ""} onClick={() => setOrder("pay")}>
               Highest pay
             </button>
@@ -408,38 +416,25 @@ export function PayPage() {
       {type && data && <OfferStrip offers={data.offers} />}
 
       {type && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <div className="table-wrap">
-            <table className="t" style={{ fontSize: 13 }}>
-              <thead>
-                <tr>
-                  <th>Company</th>
-                  <th>Role or level</th>
-                  <th>{type === "full_time" ? "Total a year" : "Hourly"}</th>
-                  <th title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</th>
-                  <th>Perks</th>
-                  <th>Source</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {!data && <SkelTable rows={6} cols={[120, 180, 70, 80, 80, 110, 40]} />}
-                {groups.slice(0, shown).flatMap(([k, list]) => [row(list[0]!, type, { k, more: list.length - 1 }), ...(open.has(k) ? list.slice(1).map((c) => row(c, type)) : [])])}
-                {data && !groups.length && (
-                  <tr style={{ cursor: "default" }}>
-                    <td colSpan={7} className="faint">
-                      No figures yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-            {groups.length > shown && (
-              <button className="show-more" onClick={() => setShown(shown + 15)}>
-                Show {Math.min(15, groups.length - shown)} more of {groups.length - shown}
-              </button>
-            )}
+        <div className="card pay-list" style={{ marginBottom: 16 }}>
+          <div className="pay-scroll">
+            <div className="pay-row pay-labels" aria-hidden>
+              <div>Company</div>
+              <div>{type === "full_time" ? "Total a year" : "Hourly"}</div>
+              <div title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</div>
+              <div>Perks</div>
+              <div>Source</div>
+              <div />
+            </div>
+            {!data && <SkelRows n={6} logo={40} chip={false} className="skel-row pay-skel" />}
+            {groups.slice(0, shown).flatMap(([k, list]) => [line(list[0]!, type, { k, more: list.length - 1 }), ...(open.has(k) ? list.slice(1).map((c) => line(c, type)) : [])])}
+            {data && !groups.length && <div className="pay-empty faint">No figures yet.</div>}
           </div>
+          {groups.length > shown && (
+            <button className="show-more" onClick={() => setShown(shown + 15)}>
+              Show {Math.min(15, groups.length - shown)} more of {groups.length - shown}
+            </button>
+          )}
         </div>
       )}
 

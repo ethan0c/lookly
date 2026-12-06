@@ -50,14 +50,18 @@
   --mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Paper and neutrals are the same in every palette. */
-  --bg: #f6f5f1;
+  /* Three layers that never blur together: a grey page, white cards, and grey again only inside a card. */
+  --bg: #f1f0eb;
   --surface: #ffffff;
   --surface-2: #faf9f6;
   --sunken: #eeede7;
   /* Cards: a pale borderless layer on the paper, as on cyera.com. Fields: a tint that reads on any surface. */
-  --card: #fcfcfb;
-  --fill: rgba(70, 64, 30, 0.075);
+  --card: #ffffff;
+  --fill: rgba(70, 64, 30, 0.07);
   --fill-hover: rgba(70, 64, 30, 0.11);
+  /* Controls take the colour of where they sit: white on the page, a grey fill inside a card. */
+  --control: #ffffff;
+  --control-hover: #f7f6f2;
   --text: var(--night);
   --text-2: #4f4d55;
   --text-3: #77756f;
@@ -248,6 +252,8 @@
   --card: var(--d-surface);
   --fill: rgba(242, 240, 245, 0.07);
   --fill-hover: rgba(242, 240, 245, 0.11);
+  --control: var(--d-surface);
+  --control-hover: var(--d-surface-2);
   --text: #f2f0f5;
   --text-2: #bdb8c4;
   --text-3: #8b8692;
@@ -974,7 +980,7 @@ textarea {
   padding: 0 18px;
   border-radius: var(--r);
   border: 0;
-  background: var(--fill);
+  background: var(--control);
   color: var(--text);
   font-weight: 400;
   font-size: 15px;
@@ -1027,7 +1033,7 @@ textarea {
   background: transparent;
 }
 .btn.ghost:hover:not(:disabled) {
-  background: var(--fill);
+  background: var(--control-hover);
   color: var(--text);
 }
 .btn.danger {
@@ -1072,7 +1078,7 @@ textarea {
   height: var(--h);
   border: 0;
   border-radius: var(--r);
-  background-color: var(--fill);
+  background-color: var(--control);
   padding: 0 14px;
   font-size: 14px;
   width: 100%;
@@ -1095,7 +1101,7 @@ textarea {
 .input:hover,
 .select:hover,
 .textarea:hover {
-  background-color: var(--fill-hover);
+  background-color: var(--control-hover);
 }
 .input:focus,
 .select:focus,
@@ -1232,7 +1238,7 @@ textarea {
   padding: 0 14px;
   border-radius: 10px;
   border: 0;
-  background: var(--fill);
+  background: var(--control);
   cursor: pointer;
   font-size: 14px;
   font-weight: 400;
@@ -1244,7 +1250,7 @@ textarea {
   transform: scale(0.96);
 }
 .chip:hover {
-  background: var(--fill-hover);
+  background: var(--control-hover);
   color: var(--text);
 }
 .chip.on {
@@ -1269,7 +1275,22 @@ textarea {
   border-radius: var(--r-lg);
   transition: background 0.3s var(--ease);
 }
+.card,
+.cmp-card,
+.drawer,
+.palette-menu,
+.actionbar,
+.offer-strip,
+.banner {
+  --control: var(--fill);
+  --control-hover: var(--fill-hover);
+}
+/* On the page a "soft" card is just a card; only inside another card does it sink to grey. */
 .card.soft {
+  background: var(--card);
+}
+.card .card.soft,
+.card .soft {
   background: var(--sunken);
 }
 .card-head {
@@ -1343,7 +1364,7 @@ textarea {
   padding: 16px 20px;
   border-radius: 16px;
   border: 0;
-  background: var(--sunken);
+  background: var(--card);
   font-size: 15px;
   line-height: 22px;
 }
@@ -1418,41 +1439,42 @@ textarea {
   background: var(--c, var(--ink));
 }
 
+/* Tags are words, not pills: small grey text, coloured when they carry a state, split by dots. */
 .tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 8px;
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 18px;
   font-weight: 400;
-  background: var(--sunken);
-  color: var(--text-2);
+  color: var(--text-3);
   white-space: nowrap;
+}
+.tag + .tag::before {
+  content: "·";
+  margin-right: 2px;
+  color: var(--text-3);
 }
 .tag svg {
   width: 12px;
   height: 12px;
 }
 .tag.warn {
-  background: var(--warn-bg);
   color: var(--warn-text);
+  font-weight: 500;
 }
 .tag.bad {
-  background: var(--bad-bg);
   color: var(--bad-text);
+  font-weight: 500;
 }
 .tag.good {
-  background: var(--good-bg);
   color: var(--good-text);
+  font-weight: 500;
 }
 .tag.info {
-  background: var(--info-bg);
   color: var(--info-text);
 }
 .tag.violet {
-  background: var(--tint-soft);
   color: var(--accent);
 }
 
@@ -1912,31 +1934,40 @@ table.t {
   flex-direction: column;
   gap: 8px;
 }
-.seg {
+/* Tabs and choices are one rectangular toggle: flat blocks, the chosen one in ink. No pill track. */
+.seg,
+.choice {
   display: inline-flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--sunken);
-  gap: 2px;
+  flex-wrap: wrap;
+  gap: 4px;
 }
-.seg button {
-  height: calc(var(--h-chip) - 6px);
-  padding: 0 14px;
-  border-radius: 999px;
+.seg button,
+.choice button {
+  height: 34px;
+  padding: 0 12px;
   border: 0;
-  background: none;
-  cursor: pointer;
-  font-size: 13px;
+  border-radius: 10px;
+  background: var(--control);
   color: var(--text-2);
-  transition: background 0.3s var(--ease), color 0.3s var(--ease), box-shadow 0.3s var(--ease);
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.25s var(--ease), color 0.25s var(--ease);
 }
-.seg button:hover:not(.on) {
+.seg button:hover:not(.on),
+.choice button:hover:not(.on) {
+  background: var(--control-hover);
   color: var(--text);
 }
-.seg button.on {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow), 0 0 0 1px var(--line);
+.seg button.on,
+.choice button.on {
+  background: var(--ink);
+  color: var(--ink-text);
+}
+.seg button.on .num,
+.seg button.on .faint {
+  color: inherit;
+  opacity: 0.7;
 }
 
 /* ─── Auto-apply ────────────────────────────────────────────── */
@@ -1995,11 +2026,15 @@ table.t {
 }
 
 .review-head {
-  padding: 18px 20px;
+  padding: var(--pad) var(--pad) 22px;
   display: flex;
+  flex-wrap: wrap;
   gap: 14px;
   align-items: flex-start;
   border-bottom: 1px solid var(--line);
+}
+.review-head > .btn {
+  flex: none;
 }
 .review-checks {
   display: grid;
@@ -2116,21 +2151,28 @@ table.t {
   position: sticky;
   bottom: 12px;
   margin: 14px 0 0;
-  padding: 12px 14px 12px 18px;
+  padding: 14px 16px 14px 20px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 12px 16px;
   border-radius: var(--r-lg);
   background: var(--card);
   box-shadow: var(--shadow-lg);
   z-index: 5;
 }
-.actionbar .grow {
-  flex: 1;
-}
 .actionbar > .stack {
   white-space: nowrap;
   flex: none;
+}
+/* The buttons wrap onto a second line inside the bar rather than running out of it. */
+.actionbar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
 }
 .progress {
   height: 4px;
@@ -2558,13 +2600,13 @@ table.t {
   gap: 2px;
   padding: 10px 0 8px;
   border-radius: var(--r);
-  background: var(--card);
+  background: var(--sunken);
   min-height: 92px;
   animation: lk-up 0.7s var(--ease) backwards;
   transition: background 0.3s var(--ease);
 }
 .week-day:hover {
-  background: var(--surface);
+  background: var(--fill-hover);
 }
 .week-day:nth-child(2) { animation-delay: 0.04s; }
 .week-day:nth-child(3) { animation-delay: 0.08s; }
@@ -2909,13 +2951,11 @@ tr.row-offer > td {
 /* ─── Less per page: sections, tabs, hints, paging ──────────── */
 
 /* Settings: a short menu of sections on the left, one section at a time on the right. */
-.settings-page {
-  max-width: 1120px;
-}
+/* Settings uses the same width and left edge as every other page; the menu sits in the first column. */
 .set-layout {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 28px;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--gap);
   align-items: start;
 }
 .set-nav {
@@ -2942,11 +2982,11 @@ tr.row-offer > td {
   transition: background 0.2s var(--ease), color 0.2s var(--ease);
 }
 .set-nav button:hover {
-  background: var(--sunken);
+  background: var(--control-hover);
   color: var(--text);
 }
 .set-nav button.on {
-  background: var(--card);
+  background: var(--control);
   color: var(--text);
   font-weight: 500;
 }
@@ -2964,7 +3004,7 @@ tr.row-offer > td {
   animation: lk-fade 0.3s var(--ease) both;
 }
 .set-head {
-  margin: 2px 0 14px;
+  margin: 10px 0 18px;
 }
 @keyframes lk-fade {
   from {
@@ -3352,27 +3392,14 @@ a.palette-item {
   background: var(--night);
   color: #ffffff;
 }
-.cmp-pills {
+.cmp-label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.cmp-pill {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--text);
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
   letter-spacing: -0.01em;
-}
-.cmp-card.baseline .cmp-pill {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+  opacity: 0.75;
 }
 .cmp-amount {
   font-family: var(--display);
@@ -3424,22 +3451,14 @@ a.palette-item {
   font-weight: 500;
 }
 .cmp-perks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 16px;
-}
-.cmp-perk {
-  max-width: 100%;
-  padding: 4px 10px;
-  border-radius: 8px;
-  background: var(--sunken);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--text-2);
-  white-space: nowrap;
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-3);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .cmp-foot {
   display: flex;
@@ -3484,6 +3503,215 @@ a.palette-item {
   .path::before {
     display: none;
   }
+}
+
+/* ─── Pay list ──────────────────────────────────────────────── */
+
+/* One white card of rows: a logo and the company, then what it pays, what it leaves, perks and source. No tags. */
+.pay-scroll {
+  overflow-x: auto;
+}
+.pay-row {
+  display: grid;
+  grid-template-columns: minmax(250px, 2.1fr) minmax(130px, 1fr) minmax(170px, 1.2fr) minmax(150px, 1.2fr) minmax(140px, 1fr) 72px;
+  gap: 20px;
+  align-items: start;
+  min-width: 980px;
+  padding: 18px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.pay-labels {
+  padding-top: 20px;
+  padding-bottom: 12px;
+  border-top: 0;
+  font-size: 13px;
+  color: var(--text-3);
+}
+.pay-row.offer {
+  background: color-mix(in srgb, var(--tint-soft) 45%, var(--card));
+}
+.pay-row.sub {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  border-top-style: dashed;
+}
+.pay-who {
+  display: flex;
+  gap: 14px;
+  min-width: 0;
+}
+.pay-who .co-logo {
+  border-radius: 8px !important;
+}
+.pay-indent {
+  width: 40px;
+  flex: none;
+}
+.pay-co {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.pay-row.sub .pay-co {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.pay-mark {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.pay-role {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pay-warn {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--warn-text);
+}
+.pay-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pay-more svg {
+  width: 13px;
+  height: 13px;
+}
+.pay-cell {
+  min-width: 0;
+}
+.pay-big {
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pay-big.projected {
+  color: var(--accent);
+}
+.pay-mid {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pay-under {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-3);
+}
+.pay-under.pay-better {
+  font-weight: 400;
+}
+.pay-perks {
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.pay-src {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--text);
+  text-decoration: none;
+}
+a.pay-src:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pay-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.pay-empty {
+  padding: 18px var(--pad) 24px;
+}
+.pay-list .show-more {
+  border-top: 1px solid var(--line);
+}
+
+/* The offer every figure is measured against: a dark band, as Cyera sets its strongest cards in ink. */
+.offer-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 40px;
+  margin-bottom: 16px;
+  padding: var(--pad) var(--pad) 24px;
+  border-radius: var(--r-lg);
+  background: var(--night);
+  color: #ffffff;
+}
+.offer-band.none {
+  background: var(--card);
+  color: var(--text-2);
+}
+.offer-band-item {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.offer-band-label {
+  font-size: 13px;
+  color: var(--tint-2);
+}
+.offer-band-co {
+  margin-top: 6px;
+  font-size: 22px;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.offer-band-text {
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 22px;
+  opacity: 0.8;
+}
+.offer-band.none .offer-band-text {
+  margin: 0;
+  opacity: 1;
+}
+.offer-band-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.offer-band-key i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #86e0a0;
 }
 
 /* ─── Loading ───────────────────────────────────────────────── */

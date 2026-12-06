@@ -191,12 +191,13 @@ function Card({ i, top, max, baseline, onEdit, onRemove }: { i: CompareItem; top
   return (
     <article className={`cmp-card${better ? " better" : ""}${baseline ? " baseline" : ""}`} title={keepTitle(k, i.vs)}>
       <div className="cmp-visual">
-        <div className="cmp-pills">
-          <span className="cmp-pill">{i.source === "offer" ? "Your offer" : "What-if"}</span>
+        <div className="cmp-label">
+          {i.source === "offer" ? "Your offer" : "What-if"}
           {top && (
-            <span className="cmp-pill">
+            <>
+              <span aria-hidden>·</span>
               <Trophy size={13} /> Most left over
-            </span>
+            </>
           )}
         </div>
         <div className="cmp-amount">{money(i.amount, i.unit)}</div>
@@ -225,13 +226,9 @@ function Card({ i, top, max, baseline, onEdit, onRemove }: { i: CompareItem; top
           )}
         </p>
         {perks.length > 0 && (
-          <div className="cmp-perks">
-            {perks.map((p) => (
-              <span key={p} className="cmp-perk" title={p}>
-                {p}
-              </span>
-            ))}
-          </div>
+          <p className="cmp-perks" title={perks.join(". ")}>
+            {perks.join(". ")}
+          </p>
         )}
       </div>
 
