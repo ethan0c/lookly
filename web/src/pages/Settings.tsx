@@ -18,7 +18,6 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
   const toast = useToast();
   const [pinned, setPinned] = useState<Record<string, string>>({});
   const [syncTime, setSyncTime] = useState("08:15");
-  const [days, setDays] = useState(220);
   const [jevPath, setJevPath] = useState("");
   const [over, setOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -27,7 +26,6 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
     if (!state) return;
     setPinned(state.settings.pinned);
     setSyncTime(state.settings.syncTime);
-    setDays(state.settings.firstRunDays);
     if (state.jev) setJevPath(state.jev.path);
   }, [state]);
 
@@ -163,11 +161,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                   </>
                 )}
               </div>
-              <div className="row">
-                <span className="muted">The first sync looks back</span>
-                <input type="number" className="input num" style={{ width: 80 }} min={1} max={730} value={days} onChange={(e) => setDays(Number(e.target.value))} onBlur={() => days !== s.firstRunDays && save({ firstRunDays: days })} />
-                <span className="muted">days</span>
-              </div>
+              <div className="row"><span className="muted">Gmail sync starts June 15, 2026 and reads through the present.</span></div>
               {state.mode === "local" && (
                 <div className="faint" style={{ fontSize: 12.5 }}>
                   Lookly closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Lookly folder.

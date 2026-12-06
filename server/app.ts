@@ -55,7 +55,6 @@ route("GET", "/api/state", async () => {
   const settings = {
     syncTime: await getSetting("syncTime", SYNC.defaultTime as string),
     autoSync: await getSetting("autoSync", true),
-    firstRunDays: await getSetting("firstRunDays", SYNC.firstRunDays as number),
     lastGoodSync: await getSetting<string | null>("lastGoodSync", null),
     pinned: await getSetting<Record<string, string>>("pinned", {}),
   };
@@ -177,7 +176,6 @@ route("POST", "/api/settings", async ({ body }) => {
     .object({
       syncTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
       autoSync: z.boolean(),
-      firstRunDays: z.number().int().min(1).max(730),
       jevPath: z.string().min(1).max(500),
       pinned: z.record(z.string(), z.string().max(80)),
     })

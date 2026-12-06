@@ -39,7 +39,7 @@ It runs in two places on one database:
 
 4. **Deploy**, sign in, then in Settings: import your tracker (the OCE `.xlsx` or a CSV), connect Gmail, pin your answers.
 
-The cron runs at 13:15 UTC (`vercel.json`). A Vercel function stops after 60 seconds, so a run reads for 45 and leaves the rest to the next. The first sync covers 220 days and takes several runs; **Sync now** keeps going until it is done.
+The cron runs at 13:15 UTC (`vercel.json`). A Vercel function stops after 60 seconds, so a run reads for 45 and leaves the rest to the next. The first sync starts June 15, 2026 (midnight New York time) and takes several runs; **Sync now** keeps going until it is done.
 
 ## On your Mac (auto-apply)
 

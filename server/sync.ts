@@ -16,8 +16,8 @@ const TERMS = ["application", "applying", "applied", "interview", "assessment", 
 
 /** The mailbox search. Nothing about the person is in it. */
 export function syncQuery(since: Date): string {
-  const d = `${since.getUTCFullYear()}/${since.getUTCMonth() + 1}/${since.getUTCDate()}`;
-  return `after:${d} -category:promotions -category:social -in:chats (${TERMS.join(" OR ")})`;
+  // Gmail interprets date strings at midnight Pacific time. Epoch seconds preserve the exact cutoff.
+  return `after:${Math.floor(since.getTime() / 1000)} -category:promotions -category:social -in:chats (${TERMS.join(" OR ")})`;
 }
 
 export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; more: boolean };
@@ -37,8 +37,8 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const mail = given ?? (await client());
     if (!mail) throw new Error("Gmail is not connected. Connect it in Settings.");
     const last = await getSetting<string | null>("lastGoodSync", null);
-    const days = await getSetting("firstRunDays", SYNC.firstRunDays as number);
-    const since = last ? new Date(Date.parse(last) - SYNC.overlapDays * 86_400_000) : new Date(Date.now() - days * 86_400_000);
+    const requestedSince = last ? Date.parse(last) - SYNC.overlapDays * 86_400_000 : SYNC.earliestMailAt;
+    const since = new Date(Math.max(SYNC.earliestMailAt, requestedSince));
     const seen = await seenMail();
     const found = await mail.search(syncQuery(since), SYNC.maxMessages, seen);
     const ids = found.ids;
@@ -52,6 +52,7 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
       }
       const batch = (await Promise.all(ids.slice(i, i + GMAIL.concurrency).map((id) => mail.brief(id)))).sort((a, b) => a.receivedAt - b.receivedAt);
       for (const m of batch) {
+        if (m.receivedAt < SYNC.earliestMailAt) continue;
         await place(m, out);
         out.scanned++;
       }

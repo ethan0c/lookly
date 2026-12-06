@@ -4,8 +4,9 @@ import { getSetting, useMemoryDb } from "./db.js";
 import { standing, createApplication, recordMail, getApplication, updateApplication, known, stats } from "./tracker.js";
 import { claimLock, releaseLock, seal, unseal } from "./db.js";
 import { importRows, mapStatus, readCsv } from "./importer.js";
-import { place, sync } from "./sync.js";
+import { place, sync, syncQuery } from "./sync.js";
 import type { MailClient } from "./gmail.js";
+import { SYNC } from "./config.js";
 
 test("the latest reply counts, and the stage never goes back", () => {
   assert.deepEqual(standing([{ kind: "applied", at: "2026-10-01" }, { kind: "assessment", at: "2026-10-05" }, { kind: "rejection", at: "2026-10-20" }]), { status: "rejected", stage: "assessment" });
@@ -72,6 +73,25 @@ test("a capped Gmail search keeps the sync checkpoint back until older mail is r
   assert.deepEqual([second.added, second.more], [1, false]);
   assert.ok(await getSetting("lastGoodSync", null));
   assert.equal((await known()).length, 2);
+});
+
+test("Gmail sync reads only mail from June 15, 2026 in New York onward", async () => {
+  await useMemoryDb();
+  const floor = Date.parse("2026-06-15T04:00:00.000Z");
+  assert.equal(SYNC.earliestMailAt, floor);
+  assert.ok(syncQuery(new Date(floor)).startsWith(`after:${floor / 1000} `));
+  let query = "";
+  const mail: MailClient = {
+    email: "owner@example.com",
+    async search(q) { query = q; return { ids: ["before", "at"], more: false }; },
+    async brief(id) {
+      return { id, from: "jobs@acme.com", fromName: "Acme", subject: "Thank you for applying to Acme", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: id === "before" ? floor - 1 : floor };
+    },
+  };
+  const result = await sync("manual", mail);
+  assert.ok(query.startsWith(`after:${floor / 1000} `));
+  assert.deepEqual([result.scanned, result.added], [1, 1]);
+  assert.equal((await known()).length, 1);
 });
 
 test("weekly counts start on Monday, and a lock is held by one run at a time", async () => {

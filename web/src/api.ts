@@ -38,7 +38,7 @@ export type AppState = {
   gmail: { email: string; connectedAt: string } | null;
   hasClient: boolean;
   syncing: boolean;
-  settings: { syncTime: string; autoSync: boolean; firstRunDays: number; lastGoodSync: string | null; pinned: Record<string, string> };
+  settings: { syncTime: string; autoSync: boolean; lastGoodSync: string | null; pinned: Record<string, string> };
   runs: SyncRun[];
   jev: { path: string; found: boolean; profile: boolean; queue: boolean; amend: boolean } | null;
   pendingInbox: number;
