@@ -9,12 +9,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AI, GMAIL, SYNC } from "./config.js";
 import { aiEnabled, extract } from "./ai.js";
-import { decide, noise, reconcile, type Extraction, type Mail } from "./classify.js";
+import { decide, noise, reconcile, UNNAMED, type Extraction, type Mail } from "./classify.js";
 import { claimLock, getSetting, one, q, releaseLock, setSetting, tx, type InboxItem } from "./db.js";
 import { client, connection, type MailClient } from "./gmail.js";
 import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, saveInbox, seenMail, sweepExpired, threadApplication } from "./tracker.js";
 
-const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"'];
+const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", "candidacy", "internship", "recruiting", "recruiter", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"', '"thanks for applying"', '"your submission"'];
 
 /**
  * The mailbox is searched several times over, once per kind of news, and the hits are pooled. Gmail
@@ -91,7 +91,8 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const until = range.to ? new Date(range.to) : null;
     const seen = await seenMail();
     // The AI reader's failures are read again by a verification run.
-    const retry = mode === "verify" && useAi ? (await q<{ gmail_id: string }>("SELECT gmail_id FROM inbox WHERE ai = -1 AND state <> 'placed'")).map((r) => r.gmail_id) : [];
+    // So is mail the rules set aside as "not about an application" before the AI reader was on: the rules miss employers they do not know.
+    const retry = mode === "verify" && useAi ? (await q<{ gmail_id: string }>("SELECT gmail_id FROM inbox WHERE (ai = -1 AND state <> 'placed') OR (ai = 0 AND state = 'ignored' AND reason = 'not about an application')")).map((r) => r.gmail_id) : [];
     const pool = new Set<string>(retry);
     const skip = new Set(seen);
     for (const pass of PASSES.filter((p) => mode === "sync" || VERIFY.includes(p.key))) {
@@ -173,7 +174,7 @@ export async function resortInbox(given?: MailClient): Promise<SyncResult> {
     if (useAi && !mail) throw new Error("Gmail is not connected. Connect it in Settings.");
     await prunePendingInbox();
     // An email the AI reader already read and left for the person is not read again: its answer would be the same.
-    const waiting = await q<InboxItem>(`SELECT * FROM inbox WHERE state = 'pending'${useAi ? " AND ai <> 1" : ""} ORDER BY received_at`);
+    const waiting = await q<InboxItem>(`SELECT * FROM inbox WHERE state = 'pending'${useAi ? " AND (ai <> 1 OR reason LIKE 'no application to %')" : ""} ORDER BY received_at`);
     const step = useAi ? AI.concurrency : 50;
     for (let i = 0; i < waiting.length; i += step) {
       if (Date.now() - started > SYNC.budgetMs) {
@@ -248,10 +249,11 @@ export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; fa
       return saveInbox({ ...base, kind: dec.kind, company: dec.company, role: dec.role, application_id: id, state: "placed", reason: "new application" }, d);
     }
     if (dec.action === "update") {
+      if (dec.rename) await d.query("UPDATE applications SET role = ? WHERE id = ? AND role = ?", [dec.rename, dec.app.id, UNNAMED]);
       await recordMail(dec.app.id, dec.kind, m, d, extra);
       if (x) await enrich(dec.app.id, x, dec.kind, d);
       out.updated++;
-      return saveInbox({ ...base, kind: dec.kind, company: dec.app.company, role: dec.app.role, application_id: dec.app.id, state: "placed", reason: "matched" }, d);
+      return saveInbox({ ...base, kind: dec.kind, company: dec.app.company, role: dec.rename ?? dec.app.role, application_id: dec.app.id, state: "placed", reason: "matched" }, d);
     }
     out.pending++;
     await saveInbox({ ...base, kind: dec.kind, company: dec.company, role: dec.role, application_id: dec.candidates.length === 1 ? (dec.candidates[0]?.id ?? null) : null, state: "pending", reason: dec.reason }, d);

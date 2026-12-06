@@ -77,6 +77,8 @@ export const GMAIL = {
   userinfo: "https://openidconnect.googleapis.com/v1/userinfo",
   api: "https://gmail.googleapis.com/gmail/v1/users/me",
   concurrency: 8,
+  /** At least this long between two Gmail requests: about 30 a second, 9,000 of the 15,000 units a minute Gmail allows. */
+  spacingMs: 33,
   clientId: process.env.GOOGLE_CLIENT_ID ?? "",
   clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
 } as const;

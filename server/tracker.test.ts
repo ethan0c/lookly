@@ -352,3 +352,17 @@ test("the same job at the same company and place is one application; another pla
   assert.equal((await listApplications()).find((x) => x.location === "Seattle, WA")?.status, "interview");
   assert.equal(out.pending, 0);
 });
+
+test("news from an employer with nothing on file becomes an application even when the role is not named", async () => {
+  await useMemoryDb();
+  const out = tally();
+  await place(letter("a", "2026-09-01"), out, { x: read({ company: "Tesla", classification: "application_confirmation" }) });
+  await place(letter("b", "2026-09-02"), out, { x: read({ company: "Palantir", classification: "recruiter_outreach" }) });
+  let apps = await listApplications();
+  assert.deepEqual(apps.map((a) => `${a.company}|${a.role}|${a.applied_at}`), ["Tesla|Role not stated|2026-09-01"]);
+  assert.equal(out.pending, 1);
+  // The first email that names the role fills it in instead of starting a second application.
+  await place(letter("c", "2026-09-10"), out, { x: read({ company: "Tesla", job_title: "Software Engineering Intern", classification: "interview_invitation" }) });
+  apps = await listApplications();
+  assert.deepEqual(apps.map((a) => `${a.company}|${a.role}|${a.status}`), ["Tesla|Software Engineering Intern|interview"]);
+});

@@ -52,7 +52,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
       </div>
 
       {a && (
-        <div className={`banner ${a.complete ? "good" : "warn"}`} style={{ marginBottom: 14 }}>
+        <div className={`banner ${a.complete ? "good" : "warn"}`} style={{ marginBottom: 16 }}>
           {a.complete ? <CircleCheck /> : <CircleAlert />}
           <div className="grow">
             <b>{a.complete ? "Coverage is complete as of the last sync." : "Coverage is not complete."}</b>{" "}
@@ -68,7 +68,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
         <Figure label="Waiting for you" value={a?.uncertain} foot="Uncertain readings and unclear matches" />
         <Figure label="Extraction failures" value={a?.failures} foot={a?.ai ? "The rules filed these instead" : "The AI reader is off"} />
       </div>
-      <div className="grid g-kpi" style={{ marginTop: 14 }}>
+      <div className="grid g-kpi" style={{ marginTop: 16 }}>
         <Figure label="Applications identified" value={a?.applicationsFromEmail} foot={a ? `${a.applications} on record in all` : ""} />
         <Figure label="Duplicates merged" value={a?.merged} foot="By you, or automatically when identical" />
         <Figure label="Read by the AI reader" value={a?.readByAi} foot={a?.model ?? "Rules only"} />
@@ -77,7 +77,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
       </div>
 
       {a && a.uncertain > 0 && (
-        <div className="banner info" style={{ marginTop: 14 }}>
+        <div className="banner info" style={{ marginTop: 16 }}>
           <CircleAlert />
           <div className="grow">
             <b>{a.uncertain} email{a.uncertain === 1 ? "" : "s"} could not be filed with confidence.</b> Each shows Lookly's reading and its evidence; you confirm or correct it.
@@ -88,7 +88,7 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
         </div>
       )}
 
-      <div className="card" style={{ marginTop: 14 }}>
+      <div className="card" style={{ marginTop: 16 }}>
         <div className="card-head">
           <div>
             <div className="card-title">Runs</div>
@@ -168,7 +168,7 @@ function Figure({ label, value, foot }: { label: string; value: number | string 
 
 function MailList({ title, sub, rows, onRestore }: { title: string; sub: string; rows: { gmail_id: string; sender: string; sender_name: string; received_at: string; note: string }[]; onRestore?: (id: string) => void }) {
   return (
-    <div className="card" style={{ marginTop: 14 }}>
+    <div className="card" style={{ marginTop: 16 }}>
       <div className="card-head">
         <div>
           <div className="card-title">{title}</div>

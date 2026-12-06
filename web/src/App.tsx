@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ArrowRight, Check, LogOut, Moon, Music, RefreshCw, Settings as Cog, Sun, Volume2, VolumeX } from "./icons";
 import { api, syncAll, useData, type AppState } from "./api";
-import { ago, EVENT, navigate, ToastHost, useLocation, useToast } from "./ui";
+import { ago, EVENT, navigate, Skel, ToastHost, useLocation, useToast } from "./ui";
 import { Logo } from "./art";
 import { installSounds, setSound, sound, useSound } from "./sound";
 import { Overview } from "./pages/Overview";
@@ -103,8 +103,14 @@ function Shell() {
         </nav>
         <div className="top-right">
           <span className="sync-line" title={s?.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : undefined}>
-            <span className={`pulse ${live ? "live" : s?.gmail ? "" : "off"}`} />
-            <span>{live ? "Reading Gmail…" : s?.gmail ? `Synced ${ago(s.settings.lastGoodSync)}` : "Gmail not connected"}</span>
+            {s ? (
+              <>
+                <span className={`pulse ${live ? "live" : s.gmail ? "" : "off"}`} />
+                <span>{live ? "Reading Gmail…" : s.gmail ? `Synced ${ago(s.settings.lastGoodSync)}` : "Gmail not connected"}</span>
+              </>
+            ) : (
+              <Skel w={110} h={10} />
+            )}
           </span>
           <SoundMenu />
           <PalettePicker value={palette} onChange={(p) => smoothly(() => setPalette(p))} />
@@ -124,6 +130,7 @@ function Shell() {
             Sync now
           </button>
         </div>
+        <span className={`top-progress ${live ? "on" : ""}`} aria-hidden />
       </header>
       <main className="main page-in" key={path}>
         {path === "/" && <Overview key={bump} state={s} onSync={runSync} syncing={live} reload={() => void state.reload()} />}
@@ -277,7 +284,7 @@ function SignIn() {
         <a className="btn primary lg" style={{ width: "100%" }} href="/auth/login">
           Sign in with Google
         </a>
-        <div className="faint" style={{ fontSize: 12, marginTop: 14 }}>
+        <div className="faint" style={{ fontSize: 12, marginTop: 16 }}>
           Only the owner's account can sign in.
         </div>
       </div>

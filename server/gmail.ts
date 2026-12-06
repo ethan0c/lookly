@@ -171,13 +171,20 @@ export async function client(): Promise<MailClient | null> {
   if (!sealed) return null;
   const stored = Stored.parse(JSON.parse(unseal(sealed)));
   const auth = (await accessTo("gmail"))!;
-  // Rate limits and server errors are retried with a doubling wait (1s, 2s, 4s, 8s, plus jitter), or for as long as Google asks.
+  // Gmail allows a fixed number of units per minute for each person, and a read costs 5. Requests are
+  // spaced so a long run stays under it; one that is refused anyway waits out the minute and goes again.
+  let slot = 0;
   const get = async (url: string, attempt = 0): Promise<unknown> => {
+    const wait = Math.max(0, slot - Date.now());
+    slot = Math.max(slot, Date.now()) + GMAIL.spacingMs;
+    if (wait) await new Promise((r) => setTimeout(r, wait));
     const res = await fetch(url, { headers: { authorization: `Bearer ${await auth()}` } });
-    const limited = res.status === 429 || (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded/.test(await res.clone().text().catch(() => "")));
-    if ((limited || res.status >= 500) && attempt < 4) {
+    const limited = res.status === 429 || (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED|quota exceeded/i.test(await res.clone().text().catch(() => "")));
+    if ((limited || res.status >= 500) && attempt < 6) {
       const asked = Number(res.headers.get("retry-after"));
-      await new Promise((r) => setTimeout(r, Number.isFinite(asked) && asked > 0 ? Math.min(asked, 30) * 1000 : 1000 * 2 ** attempt + Math.random() * 400));
+      const pause = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 60) * 1000 : limited ? Math.min(60_000, 5000 * 2 ** attempt) : 1000 * 2 ** attempt;
+      slot = Math.max(slot, Date.now() + pause);
+      await new Promise((r) => setTimeout(r, pause + Math.random() * 400));
       return get(url, attempt + 1);
     }
     if (!res.ok) throw new Error(readRefusal(res.status, await res.text().catch(() => "")));

@@ -25,7 +25,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
 
       <div className="today-notes">
       {state && !state.gmail && (
-        <div className="banner info" style={{ marginBottom: 14 }}>
+        <div className="banner info" style={{ marginBottom: 16 }}>
           <Mail />
           <div className="grow">
             <b>Connect Gmail to rebuild your application history.</b> Lookly searches your mailbox for job emails and files applications, assessments, interviews, rejections and offers for you.
@@ -36,7 +36,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         </div>
       )}
       {s && s.pendingInbox > 0 && (
-        <div className="banner warn" style={{ marginBottom: 14 }}>
+        <div className="banner warn" style={{ marginBottom: 16 }}>
           <Inbox />
           <div className="grow">
             <b>{s.pendingInbox} email{s.pendingInbox === 1 ? "" : "s"} need{s.pendingInbox === 1 ? "s" : ""} you.</b> Lookly was not sure which application {s.pendingInbox === 1 ? "it belongs" : "they belong"} to, or what {s.pendingInbox === 1 ? "it says" : "they say"}.
@@ -99,7 +99,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         <Kpi label="Interviews" value={m?.interviewInvites} foot={m ? `${m.interviewsDone} confirmed completed · ${pct(m.interviewRate)} of applications` : ""} />
         <Kpi label="Final rounds" value={m?.finalRounds} foot={m ? `${pct(m.postInterviewRejectionRate)} rejected after an interview` : ""} />
       </div>
-      <div className="grid g-kpi" style={{ marginTop: 14 }}>
+      <div className="grid g-kpi" style={{ marginTop: 16 }}>
         <Kpi label="Offers" value={m?.offers} foot={m ? `${pct(m.offerRate)} of applications` : ""} />
         <Kpi label="Interview to offer" value={m ? pct(m.interviewToOffer) : undefined} foot="Of applications that reached an interview" />
         <Kpi label="Confirmed rejections" value={m?.rejections} foot="An email said so; silence is not counted" />
@@ -107,7 +107,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         <Kpi label="Average response" value={m ? (m.avgResponseDays === null ? "–" : `${Math.round(m.avgResponseDays)}d`) : undefined} foot="From applying to the first real reply" />
       </div>
 
-      <div className="grid g-2-1" style={{ marginTop: 14 }}>
+      <div className="grid g-2-1" style={{ marginTop: 16 }}>
         <div className="card">
           <div className="card-head">
             <div>
@@ -147,7 +147,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         </div>
       </div>
 
-      <div className="grid g-1-1" style={{ marginTop: 14 }}>
+      <div className="grid g-1-1" style={{ marginTop: 16 }}>
         <Panel title="Applications and rejections by month" sub="By send date and by the date of the rejection email">
           {s ? <MonthlyPairs data={s.monthly} /> : <SkelColumns n={12} h={200} />}
         </Panel>
@@ -156,7 +156,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         </Panel>
       </div>
 
-      <div className="grid g-1-1" style={{ marginTop: 14 }}>
+      <div className="grid g-1-1" style={{ marginTop: 16 }}>
         <Panel title="Highest-paying internships applied to" sub="Historical hourly pay. An estimate from the source on file, not an offer to you">
           {!s && <SkelBars n={5} />}
           {s && <Bars rows={s.topPay.internship.map((p) => ({ name: p.company, n: p.amount, sub: `${p.role}${p.source_name ? ` · ${p.source_name}` : ""}` }))} format={(n) => fmtPay({ amount: n, unit: "hour", currency: "USD", year: null, source_url: null, source_name: null, confidence: "" })} />}
@@ -173,7 +173,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
         </Panel>
       </div>
 
-      <div className="grid g-1-1" style={{ marginTop: 14 }}>
+      <div className="grid g-1-1" style={{ marginTop: 16 }}>
         <Panel title="Applications by employment type" sub="As the email or the title states it">
           {!s && <SkelBars n={4} />}
           {s && <Bars rows={s.byType.map((t) => ({ name: TYPE_LABEL[t.name as keyof typeof TYPE_LABEL] ?? t.name, n: t.n }))} />}
@@ -219,7 +219,7 @@ export function Overview({ state, onSync, syncing, reload }: { state: AppState |
 
       </div>
 
-      <div className="grid" style={{ marginTop: 14 }}>
+      <div className="grid" style={{ marginTop: 16 }}>
         <div className="card">
           <div className="card-head">
             <div>

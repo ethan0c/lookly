@@ -28,7 +28,7 @@ function OnYourMac() {
             <Wand2 size={18} />
             <div className="card-title" style={{ fontSize: 16 }}>Open Lookly on your Mac to review and send forms</div>
           </div>
-          <p className="muted" style={{ marginBottom: 14 }}>
+          <p className="muted" style={{ marginBottom: 16 }}>
             jev fills forms in Chrome on your computer, so the review happens there too. Your Mac uses this same database, so every application you send shows up here.
           </p>
           <div className="log" style={{ maxHeight: "none" }}>{"cd lookly\nvercel env pull .env   # once: the same database and keys\nnpm run dev            # then open http://localhost:5173/apply"}</div>
@@ -104,7 +104,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
     </section>
     <div className="page">
       {jev && !jev.found && (
-        <div className="banner warn" style={{ marginBottom: 14 }}>
+        <div className="banner warn" style={{ marginBottom: 16 }}>
           <AlertTriangle />
           <div className="grow">
             <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout in Settings.
@@ -115,7 +115,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
       )}
       {jev?.found && !jev.amend && (
-        <div className="banner warn" style={{ marginBottom: 14 }}>
+        <div className="banner warn" style={{ marginBottom: 16 }}>
           <AlertTriangle />
           <div className="grow">
             <b>Your jev checkout cannot take edits yet.</b> Without its <span className="code">amend</span> command, a corrected answer makes jev refuse to send the form. Check out the <span className="code">claude/review-amend</span> branch of jev-job-search.
@@ -123,7 +123,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
       )}
       {jev?.found && !jev.profile && (
-        <div className="banner info" style={{ marginBottom: 14 }}>
+        <div className="banner info" style={{ marginBottom: 16 }}>
           <CircleAlert />
           <div className="grow">jev has no profile yet. Run <span className="code">/setup</span> in Claude Code inside jev-job-search first.</div>
         </div>
@@ -135,7 +135,7 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
             <div className="seg" role="tablist">
               {(["prepared", "queued", "all"] as const).map((f) => (
                 <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>
-                  {f === "prepared" ? "To review" : f === "queued" ? "Queue" : "All"} <span className="num faint">{counts[f]}</span>
+                  {f === "prepared" ? "To review" : f === "queued" ? "Queue" : "All"} {q.data && <span className="num faint">{counts[f]}</span>}
                 </button>
               ))}
             </div>

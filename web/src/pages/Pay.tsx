@@ -72,7 +72,7 @@ export function PayPage() {
       </div>
 
       {adding && (
-        <div className="card" style={{ marginBottom: 14 }}>
+        <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-body">
             <div className="form-grid">
               <Field label="Company" value={form.company} on={(v) => set("company", v)} />
@@ -121,7 +121,7 @@ export function PayPage() {
         const rows = (data?.rows ?? []).filter((r) => r.employment_type === type).sort((x, y) => (type === "full_time" ? (y.total ?? y.base ?? 0) - (x.total ?? x.base ?? 0) : (y.hourly ?? 0) - (x.hourly ?? 0)));
         if (type === "contract" && !rows.length) return null;
         return (
-          <div key={type} className="card" style={{ marginBottom: 14 }}>
+          <div key={type} className="card" style={{ marginBottom: 16 }}>
             <div className="card-head">
               <div>
                 <div className="card-title">{type === "internship" ? "Internships, by hourly pay" : type === "full_time" ? "Full-time roles, by yearly total" : "Contract roles, by hourly pay"}</div>

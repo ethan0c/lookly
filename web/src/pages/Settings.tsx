@@ -108,7 +108,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
           </div>
         </div>
         {[3, 2, 2].map((n, c) => (
-          <div key={c} className="card" style={{ marginBottom: 14 }}>
+          <div key={c} className="card" style={{ marginBottom: 16 }}>
             <div className="card-body" style={{ padding: "4px 24px" }}>
               {Array.from({ length: n }, (_, i) => (
                 <div key={i} className="set-row">

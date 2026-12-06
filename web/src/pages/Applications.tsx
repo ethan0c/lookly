@@ -132,23 +132,23 @@ export function Applications() {
         <span className="faint">Reached</span>
         <div className="chips">
           <button className={`chip ${reached === "" ? "on" : ""}`} onClick={() => setReached("")}>
-            Any stage <span className="num">{counts.all ?? 0}</span>
+            Any stage {data && <span className="num">{counts.all ?? 0}</span>}
           </button>
           {STAGES.slice(1).map((st) => (
             <button key={st} className={`chip ${reached === st ? "on" : ""}`} onClick={() => setReached(reached === st ? "" : st)}>
               <Gem kind={gemOfStage(st)} size={18} />
               {STAGE_LABEL[st]}
-              <span className="num">{counts[`reached:${st}`] ?? 0}</span>
+              {data && <span className="num">{counts[`reached:${st}`] ?? 0}</span>}
             </button>
           ))}
         </div>
       </div>
 
-      <div className="row between wrap" style={{ marginBottom: 14, gap: 12 }}>
+      <div className="row between wrap" style={{ marginBottom: 16, gap: 12 }}>
         <div className="row wrap" style={{ gap: 8 }}>
           <select className="select" style={{ width: 200 }} value={status} onChange={(e) => setStatus(e.target.value as Status | "all" | "active")} aria-label="Status">
-            <option value="all">Every status ({counts.all ?? 0})</option>
-            <option value="active">In motion ({counts.active ?? 0})</option>
+            <option value="all">Every status{data ? ` (${counts.all ?? 0})` : ""}</option>
+            <option value="active">In motion{data ? ` (${counts.active ?? 0})` : ""}</option>
             {STATUS_ORDER.filter((st) => counts[st]).map((st) => (
               <option key={st} value={st}>
                 {STATUS[st].label} ({counts[st]})
@@ -528,7 +528,7 @@ function Drawer({ id, all, onClose, onSaved }: { id: number | "new"; all: Applic
           {app && (
             <div>
               <div className="section-title">Timeline</div>
-              <div className="row" style={{ marginBottom: 14 }}>
+              <div className="row" style={{ marginBottom: 16 }}>
                 <input className="input" placeholder="Add a note to the timeline" value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Enter" && note.trim() && act(`/api/applications/${app.id}/note`, { text: note.trim() }).then(() => setNote(""))} />
                 <button className="btn" disabled={!note.trim()} onClick={() => act(`/api/applications/${app.id}/note`, { text: note.trim() }).then(() => setNote(""))}>
                   Add

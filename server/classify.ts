@@ -164,7 +164,7 @@ export function pickByRole(m: Mail, role: string | null, jobId: string | null, a
 export type Decision =
   | { action: "ignore"; reason: string }
   | { action: "create"; kind: Kind; company: string; role: string; jobId: string | null; appliedAt?: string | null }
-  | { action: "update"; kind: Kind; app: Known }
+  | { action: "update"; kind: Kind; app: Known; rename?: string }
   | { action: "review"; kind: Kind | null; company: string | null; role: string | null; candidates: Known[]; reason: string };
 
 /**
@@ -328,6 +328,8 @@ const sameId = (a: string | null | undefined, b: string | null | undefined) => !
 export function placeKey(location: string | null | undefined): string {
   return norm((location ?? "").split(/[,;(/|]/)[0] ?? "").replace(/\b(city|area|greater|metro|metropolitan|office|hq|headquarters)\b/g, " ").replace(/\s+/g, " ").trim();
 }
+/** The title of an application whose emails never named the role. The first email that does name it fills it in. */
+export const UNNAMED = "Role not stated";
 /** Titles at or above SAME are one job; between MAYBE and SAME a person decides. */
 const SAME = 0.8;
 const MAYBE = 0.5;
@@ -372,6 +374,9 @@ export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Know
     const maybe = scored.filter((p) => p.s >= MAYBE);
     if (maybe.length) return review(`it may be your ${maybe[0]?.a.role} application, or a separate one`, maybe.map((p) => p.a));
     if (!company) return review("the company is not named", []);
+    // The one application there whose role no email had named yet: this is its name.
+    const blank = open.filter((a) => a.role === UNNAMED);
+    if (blank.length === 1 && blank[0]) return { action: "update", kind, app: blank[0], rename: role };
     // A named company and role with nothing like it on file: an application Lookly had not seen yet.
     return { action: "create", kind, company, role, jobId, appliedAt: x.application_date ?? (kind === "confirmation" ? new Date(m.receivedAt).toISOString().slice(0, 10) : null) };
   }
@@ -379,5 +384,8 @@ export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Know
   if (!company) return review("the company is not named", threadApp ? [threadApp] : []);
   if (open.length === 1 && open[0]) return { action: "update", kind, app: open[0] };
   if (open.length > 1) return review(`you have ${open.length} applications at ${company} and the email does not say which`, open);
-  return review(`no application to ${company} is on file and the email does not name the role`, []);
+  // News from an employer with nothing on file is an application Lookly had not seen, even with the role unnamed.
+  // A recruiter writing first is not an application.
+  if (kind === "recruiter") return review(`no application to ${company} is on file and the email does not name the role`, []);
+  return { action: "create", kind, company, role: UNNAMED, jobId, appliedAt: x.application_date ?? (kind === "confirmation" ? new Date(m.receivedAt).toISOString().slice(0, 10) : null) };
 }
