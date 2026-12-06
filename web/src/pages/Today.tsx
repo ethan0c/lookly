@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Check, RefreshCw } from "../icons";
 import type { Application } from "../api";
 import { CoLogo, domainOf, Gem, gemOfStage, Scene, useCountUp, type GemKind } from "../art";
@@ -156,7 +156,8 @@ export function TodayHero({ t, onSync, syncing, canSync }: { t: TodayData; onSyn
 
 /* ── at a glance ───────────────────────────────────────────── */
 
-export function Glance({ t }: { t: TodayData }) {
+/** The glance row, then two columns that each carry on with what the page adds, so neither runs short. */
+export function Glance({ t, notes, left, right }: { t: TodayData; notes?: ReactNode; left?: ReactNode; right?: ReactNode }) {
   return (
     <>
       <div className="glance">
@@ -164,11 +165,16 @@ export function Glance({ t }: { t: TodayData }) {
         <Stat label="Sent" value={t.loaded ? t.total : undefined} gem="applied" foot={`${t.sentThisWeek} this week`} to="/applications" delay={0.06} />
         <Stat label="Offers" value={t.loaded ? t.offers : undefined} gem="offer" foot={t.offers ? "Open the offer" : "None yet"} to="/applications?reached=offer" delay={0.12} />
       </div>
+      {notes}
       <div className="today-grid">
-        <TodoList t={t} />
+        <div className="stack" style={{ gap: 16 }}>
+          <TodoList t={t} />
+          {left}
+        </div>
         <div className="stack" style={{ gap: 16 }}>
           <Week t={t} />
           <Reached t={t} />
+          {right}
         </div>
       </div>
     </>

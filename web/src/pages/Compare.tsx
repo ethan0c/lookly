@@ -134,40 +134,43 @@ function Section({ kind, data, onEdit, onRemove, onAdd }: { kind: Kind; data: Co
   const title = kind === "internship" ? `Summer ${data?.summer ?? ""} internship` : "Full-time after graduating";
   const sub = kind === "internship" ? "Left per hour over a 12-week summer" : "Left per year, at the new-graduate level";
   return (
-    <div className="card" style={{ marginBottom: 16 }}>
-      <div className="card-head">
+    <section className="block">
+      <div className="block-head">
         <div>
-          <div className="card-title">{title}</div>
-          <div className="card-sub">{sub}{best ? " · green beats your offer" : ""}</div>
+          <h2 className="block-title">{title}</h2>
+          <div className="block-sub">
+            {sub}
+            {best ? ". Green beats your offer." : "."}
+          </div>
         </div>
         <button className="btn sm" onClick={onAdd} disabled={!data}>
           <Plus /> What-if
         </button>
       </div>
-      <div className="card-body">
-        {!data ? (
-          <div className="cmp-grid">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="cmp-card">
-                <Skel w="50%" h={14} />
-                <Skel w="40%" h={28} />
-                <Skel w="100%" h={8} />
+      {!data ? (
+        <div className="cmp-grid">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="cmp-card">
+              <div className="cmp-visual">
+                <Skel w="40%" h={36} r={10} />
               </div>
-            ))}
-          </div>
-        ) : !items.length ? (
-          <div className="faint" style={{ padding: "8px 0 4px", fontSize: 13.5 }}>
-            Nothing here yet. Add an offer made to you in Settings (or star a figure on the Pay page), or add a what-if to see how it would compare.
-          </div>
-        ) : (
-          <div className="cmp-grid">
-            {items.map((i, n) => (
-              <Card key={i.id} i={i} top={n === 0 && items.length > 1} max={max} baseline={i.id === best} onEdit={onEdit} onRemove={onRemove} />
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
+              <div className="cmp-content">
+                <Skel w="50%" h={18} />
+                <Skel w="90%" h={12} style={{ marginTop: 12 }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : !items.length ? (
+        <div className="card soft block-empty">Nothing here yet. Add an offer made to you in Settings, or a what-if, to see how it would compare.</div>
+      ) : (
+        <div className="cmp-grid">
+          {items.map((i, n) => (
+            <Card key={i.id} i={i} top={n === 0 && items.length > 1} max={max} baseline={i.id === best} onEdit={onEdit} onRemove={onRemove} />
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -181,58 +184,75 @@ function Card({ i, top, max, baseline, onEdit, onRemove }: { i: CompareItem; top
     i.signing && `$${Math.round(i.signing).toLocaleString()} signing`,
     i.perks,
   ].filter(Boolean) as string[];
+  const period = i.kind === "internship" ? "over the summer" : "a year";
+  const left = `$${k.left.toLocaleString()} left ${period}`;
+  const place = k.known ? k.place : i.location ? `${i.location}, at US-average costs` : "No city, so US-average costs";
+  // Cyera's card: a tinted block with the figure, a title and one plain sentence, then who it is in the footer.
   return (
-    <div className={`cmp-card${better ? " better" : ""}${baseline ? " baseline" : ""}`} title={keepTitle(k, i.vs)}>
-      <div className="row" style={{ gap: 10, alignItems: "center" }}>
-        <CoLogo name={i.company} size={30} />
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div className="cmp-co">{i.company}</div>
-          <div className="faint cmp-role">{i.role ?? (i.kind === "internship" ? "Internship" : "Full-time")}</div>
-        </div>
-        {i.source === "offer" ? <span className="pay-tag offer">your offer</span> : <span className="pay-tag">what-if</span>}
-      </div>
-      <div className="cmp-amount">
-        {money(i.amount, i.unit)}
-        {top && <Trophy className="cmp-trophy" size={16} />}
-      </div>
-      <div className="faint" style={{ fontSize: 12.5 }}>
-        {k.known ? k.place : `${i.location ?? "No location"} · US average costs`}
-      </div>
-      <div className="cmp-bar" aria-hidden>
-        <i style={{ width: `${Math.max(3, (Math.max(0, k.amount) / max) * 100)}%` }} />
-      </div>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
-        <span className="faint" style={{ fontSize: 12.5 }}>
-          After living costs
-        </span>
-        <b className={better ? "pay-better" : ""}>{money(Math.round(k.amount * 100) / 100, k.unit)}</b>
-      </div>
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline", fontSize: 12.5 }}>
-        <span className="faint">{i.kind === "internship" ? "Left over the summer" : "Left over a year"}</span>
-        <span>${k.left.toLocaleString()}</span>
-      </div>
-      {i.vs !== null && <div className={`cmp-vs${better ? " pay-better" : " faint"}`}>{fmtGap(i.vs, k.unit)} vs your offer</div>}
-      {baseline && <div className="cmp-vs faint">What the others are measured against</div>}
-      {perks.length > 0 && (
-        <div>
-          {perks.map((p) => (
-            <span key={p} className="perk">
-              {p}
+    <article className={`cmp-card${better ? " better" : ""}${baseline ? " baseline" : ""}`} title={keepTitle(k, i.vs)}>
+      <div className="cmp-visual">
+        <div className="cmp-pills">
+          <span className="cmp-pill">{i.source === "offer" ? "Your offer" : "What-if"}</span>
+          {top && (
+            <span className="cmp-pill">
+              <Trophy size={13} /> Most left over
             </span>
-          ))}
+          )}
         </div>
-      )}
-      {i.source === "hypothetical" && (
-        <div className="row" style={{ gap: 4, marginTop: "auto", justifyContent: "flex-end" }}>
-          <button className="btn sm ghost" onClick={() => onEdit(i)}>
-            <PenLine /> Edit
-          </button>
-          <button className="btn sm icon ghost" aria-label={`Remove ${i.company}`} onClick={() => onRemove(i.id)}>
-            <Trash2 />
-          </button>
+        <div className="cmp-amount">{money(i.amount, i.unit)}</div>
+        <div className="cmp-keep">
+          <span>{money(Math.round(k.amount * 100) / 100, k.unit)} after living costs</span>
+          <div className="cmp-bar" aria-hidden>
+            <i style={{ width: `${Math.max(3, (Math.max(0, k.amount) / max) * 100)}%` }} />
+          </div>
         </div>
-      )}
-    </div>
+      </div>
+
+      <div className="cmp-content">
+        <h3 className="cmp-title">{i.company}</h3>
+        <p className="cmp-desc">
+          {baseline ? (
+            <>The offer the others are measured against. {left}.</>
+          ) : i.vs !== null ? (
+            <>
+              <span className={better ? "pay-better" : ""}>
+                {fmtGap(Math.abs(i.vs), k.unit).replace("+", "")} {i.vs >= 0 ? "more" : "less"}
+              </span>{" "}
+              than your offer. {left}.
+            </>
+          ) : (
+            <>{left}.</>
+          )}
+        </p>
+        {perks.length > 0 && (
+          <div className="cmp-perks">
+            {perks.map((p) => (
+              <span key={p} className="cmp-perk" title={p}>
+                {p}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="cmp-foot">
+        <CoLogo name={i.company} size={40} />
+        <div className="cmp-who">
+          <div className="cmp-name">{i.role ?? (i.kind === "internship" ? "Internship" : "Full-time")}</div>
+          <div className="cmp-place">{place}</div>
+        </div>
+        {i.source === "hypothetical" && (
+          <div className="cmp-actions">
+            <button className="btn sm icon ghost" aria-label={`Edit ${i.company}`} onClick={() => onEdit(i)}>
+              <PenLine />
+            </button>
+            <button className="btn sm icon ghost" aria-label={`Remove ${i.company}`} onClick={() => onRemove(i.id)}>
+              <Trash2 />
+            </button>
+          </div>
+        )}
+      </div>
+    </article>
   );
 }
 
