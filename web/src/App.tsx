@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { ArrowRight, Check, LogOut, Moon, Music, RefreshCw, Settings as Cog, Sun, Volume2, VolumeX } from "./icons";
 import { api, syncAll, useData, type AppState } from "./api";
 import { ago, EVENT, navigate, Skel, ToastHost, useLocation, useToast } from "./ui";
-import { Logo } from "./art";
+import { Gem, Logo, Scene, type GemKind } from "./art";
 import { installSounds, setSound, sound, useSound } from "./sound";
 import { Overview } from "./pages/Overview";
 import { Applications } from "./pages/Applications";
@@ -90,7 +90,7 @@ function Shell() {
   };
 
   const s = state.data;
-  if (state.signIn) return <SignIn />;
+  if (state.signIn) return <SignIn palette={palette} setPalette={(p) => smoothly(() => setPalette(p))} theme={theme} setTheme={(t) => smoothly(() => setTheme(t))} />;
   const hosted = s?.mode === "hosted";
   const live = syncing || !!s?.syncing;
   // The stop request is spent once nothing is running.
@@ -321,26 +321,64 @@ function Announce({ news, onSeen }: { news: AppState["news"]; onSeen: () => void
   );
 }
 
-function SignIn() {
+const STAGES: { gem: GemKind; name: string; line: string }[] = [
+  { gem: "applied", name: "Applied", line: "Every one you sent" },
+  { gem: "assessment", name: "Assessment", line: "Tests and tasks" },
+  { gem: "interview", name: "Interview", line: "Dates and rounds" },
+  { gem: "offer", name: "Offer", line: "Pay, side by side" },
+];
+
+/** The front door: the landscape at full height, the pop strip, and one thing to press. */
+function SignIn({ palette, setPalette, theme, setTheme }: { palette: string; setPalette: (p: string) => void; theme: string; setTheme: (t: string) => void }) {
   return (
-    <div style={{ minHeight: "100%", display: "grid", placeItems: "center", padding: 24 }}>
-      <div className="card lk-up" style={{ width: 400, padding: 36, textAlign: "center" }}>
-        <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}>
-          <Logo size={48} />
-        </div>
-        <h1 className="page-title" style={{ fontSize: 36, marginBottom: 24 }}>
-          Your job search,
-          <span className="second" style={{ display: "block" }}>
-            on record.
-          </span>
-        </h1>
-        <a className="btn primary lg" style={{ width: "100%" }} href="/auth/login">
-          Sign in with Google
-        </a>
-        <div className="faint" style={{ fontSize: 12, marginTop: 16 }}>
-          Only the owner's account can sign in.
-        </div>
+    <div className="shell signin">
+      <div className="announce">
+        <span>Only the owner's Google account can sign in.</span>
       </div>
+      <header className="top">
+        <span className="brand">
+          <Logo size={30} />
+          <span className="brand-name">lookly</span>
+        </span>
+        <div className="top-right" style={{ marginLeft: "auto" }}>
+          <PalettePicker value={palette} onChange={setPalette} />
+          <button className="btn icon ghost" aria-label="Switch theme" title="Switch theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </button>
+          <a className="btn primary signin-top" href="/auth/login">
+            Sign in
+          </a>
+        </div>
+      </header>
+      <section className="hero signin-hero">
+        <Scene variant="signin" height="100%" />
+        <div className="hero-inner">
+          <h1 className="hero-title">
+            Your job search,
+            <span className="second">on record.</span>
+          </h1>
+          <p className="hero-sub">
+            Lookly reads your Gmail and keeps every <span className="mark">application</span>, <span className="mark">interview</span> and <span className="mark">offer</span> in one place.
+          </p>
+          <div className="hero-actions">
+            <a className="btn-chip" href="/auth/login">
+              Sign in with Google
+              <span className="chip-icon">
+                <ArrowRight />
+              </span>
+            </a>
+          </div>
+          <ul className="signin-stages" aria-label="What Lookly keeps track of">
+            {STAGES.map((st, i) => (
+              <li key={st.gem} className={`signin-stage ${st.gem}`} style={{ animationDelay: `${0.42 + i * 0.07}s` }}>
+                <Gem kind={st.gem} size={30} />
+                <span className="signin-stage-name">{st.name}</span>
+                <span className="signin-stage-line">{st.line}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
     </div>
   );
 }

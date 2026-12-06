@@ -162,7 +162,7 @@ export function CoLogo({ name, domain, size = 32 }: { name: string; domain?: str
  * in the opposite temperature. On Today the eye beams down on a crystal: Lookly looking at an application.
  * Still when motion is reduced.
  */
-export function Scene({ variant = "today", height = 380 }: { variant?: "today" | "apply"; height?: number }) {
+export function Scene({ variant = "today", height = 380 }: { variant?: "today" | "apply" | "signin"; height?: number | string }) {
   const [look, setLook] = useState({ x: -0.3, y: 0.1 });
   const frame = useRef(0);
   useEffect(() => {
@@ -175,7 +175,9 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
     return () => (removeEventListener("pointermove", onMove), cancelAnimationFrame(frame.current));
   }, []);
   const apply = variant === "apply";
-  const mx = apply ? 1160 : 1090;
+  // Sign-in fills the window, so the scene is cropped from the left and the eye sits further right, clear of the words.
+  const signin = variant === "signin";
+  const mx = apply ? 1160 : signin ? 1250 : 1090;
   const ix = Math.max(-1, Math.min(1, look.x * 2)) * 44;
   const iy = Math.max(-1, Math.min(1, look.y * 2)) * 22;
   const px = mx - 190;
@@ -185,7 +187,7 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
   const par = (depth: number) => ({ className: "scene-par", style: { transform: `translateX(${(-look.x * depth).toFixed(1)}px) scale(${1 + depth / 700})` } });
   return (
     <div className="scene" style={{ height }} aria-hidden>
-      <svg width="100%" height="100%" viewBox="0 0 1440 460" preserveAspectRatio="xMidYMax slice">
+      <svg width="100%" height="100%" viewBox="0 0 1440 460" preserveAspectRatio={signin ? "xMaxYMax slice" : "xMidYMax slice"}>
         <defs>
           <linearGradient id="lk-sky" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" style={STOP("sky-0")} />
@@ -216,7 +218,7 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
           ))}
         </g>
         <circle cx={mx} cy="170" r="230" fill="url(#lk-glow)" />
-        <ellipse cx={mx} cy="175" rx="290" ry="92" fill="none" strokeOpacity="0.4" strokeDasharray="3 9" transform={`rotate(-8 ${mx} 175)`} style={S("tint")} />
+        <ellipse cx={mx} cy="175" rx={signin ? 220 : 290} ry="92" fill="none" strokeOpacity="0.4" strokeDasharray="3 9" transform={`rotate(-8 ${mx} 175)`} style={S("tint")} />
         {!apply && <path d={`M${mx - 26} 236L${mx + 26} 236 ${mx + 120} 352 ${mx - 120} 352z`} fill="url(#lk-beam)" />}
         <g transform={`translate(${mx - 150} 0)`}>
           <g className="scene-blink">
@@ -232,7 +234,17 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
             </g>
           </g>
         </g>
-        {!apply && (
+        {signin && (
+          <g className="scene-float">
+            <g transform="translate(880 -58)">
+              <path d="M180 120l26-10 18 20-12 26-30 0z" strokeOpacity="0.6" style={FS("gem-o-2", "gem-o-line")} />
+              <path d="M180 120l26-10-2 24z" style={F("gem-o-1")} />
+            </g>
+            <path d="M1052 226l12 8v20l-12 8-12-8v-20z" strokeOpacity="0.5" style={FS("gem-i-3", "gem-i-line")} />
+            <path d="M1052 226l-12 8v20l12 8z" style={F("gem-i-2")} />
+          </g>
+        )}
+        {!apply && !signin && (
           <g className="scene-float">
             <path d={`M800 112L860 250 ${mx} 170 1380 70`} fill="none" strokeOpacity="0.5" strokeDasharray="2 7" style={S("tint")} />
             <g transform="translate(600 -10)">
