@@ -37,7 +37,7 @@
   --ease-in: cubic-bezier(0.55, 0, 0.75, 0.2);
   --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   /* Spacing: one inner padding for every card, one gap between cards. */
-  --pad: 24px;
+  --pad: 26px;
   --gap: 16px;
   /* Control heights: buttons and fields, then chips and segments, then small buttons. */
   --h: 40px;
@@ -53,6 +53,10 @@
   --surface: #ffffff;
   --surface-2: #faf9f6;
   --sunken: #eeede7;
+  /* Cards: a pale borderless layer on the paper, as on cyera.com. Fields: a tint that reads on any surface. */
+  --card: #fcfcfb;
+  --fill: rgba(70, 64, 30, 0.075);
+  --fill-hover: rgba(70, 64, 30, 0.11);
   --text: var(--night);
   --text-2: #4f4d55;
   --text-3: #77756f;
@@ -240,6 +244,9 @@
   --surface: var(--d-surface);
   --surface-2: var(--d-surface-2);
   --sunken: var(--d-sunken);
+  --card: var(--d-surface);
+  --fill: rgba(242, 240, 245, 0.07);
+  --fill-hover: rgba(242, 240, 245, 0.11);
   --text: #f2f0f5;
   --text-2: #bdb8c4;
   --text-3: #8b8692;
@@ -753,6 +760,10 @@ textarea {
   font-size: 16px;
   margin-left: -16px;
 }
+.hero-actions .select:hover,
+.hero-actions .select:focus {
+  background-color: #ffffff;
+}
 
 /* The highlighter: a pale tint behind the words that matter. */
 .mark {
@@ -920,16 +931,21 @@ textarea {
 .lk-up {
   animation: lk-up 0.8s var(--ease) backwards;
 }
+/* Clickable cards stay put on hover, as on cyera.com: the layer changes colour instead of lifting. */
 .lk-lift {
-  transition: transform 0.5s var(--ease), box-shadow 0.5s var(--ease), border-color 0.3s var(--ease), background 0.3s var(--ease);
+  transition: background 0.3s var(--ease), transform 0.15s var(--ease);
 }
-.lk-lift:hover {
-  transform: translateY(-4px);
-  box-shadow: var(--lift);
+.card.lk-lift:hover {
+  background: var(--sunken);
+}
+.card.soft.lk-lift:hover {
+  background: var(--card);
+}
+.next-card.lk-lift:hover {
+  background: color-mix(in srgb, var(--night) 88%, #ffffff);
 }
 .lk-lift:active {
-  transform: translateY(-1px) scale(0.995);
-  transition-duration: 0.15s;
+  transform: scale(0.995);
 }
 .lk-pop {
   animation: lk-pop 0.5s var(--spring);
@@ -1050,32 +1066,39 @@ textarea {
 .select,
 .textarea {
   height: var(--h);
-  border: 1px solid var(--line-2);
+  border: 0;
   border-radius: var(--r);
-  background: var(--surface);
-  padding: 0 12px;
+  background-color: var(--fill);
+  padding: 0 14px;
   font-size: 14px;
   width: 100%;
-  transition: border-color 0.12s, box-shadow 0.12s;
+  transition: background-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
+}
+/* Fields in a form get Cyera's taller size; filter bars keep the compact one. */
+.field .input,
+.field .select,
+.form-grid .input,
+.form-grid .select {
+  height: 48px;
 }
 .textarea {
   height: auto;
   min-height: 84px;
-  padding: 8px 10px;
+  padding: 12px 14px;
   resize: vertical;
   line-height: 1.5;
 }
 .input:hover,
 .select:hover,
 .textarea:hover {
-  border-color: var(--line-strong);
+  background-color: var(--fill-hover);
 }
 .input:focus,
 .select:focus,
 .textarea:focus {
   outline: none;
-  border-color: var(--focus);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
+  background-color: var(--card);
+  box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent);
 }
 .select {
   appearance: none;
@@ -1235,35 +1258,37 @@ textarea {
 
 /* ─── Surfaces ──────────────────────────────────────────────── */
 
+/* Cards follow cyera.com: no border and no shadow, only a change of layer; 26px in, 24px at the foot. */
 .card {
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background: var(--card);
+  border: 0;
   border-radius: var(--r-lg);
-  transition: border-color 0.3s var(--ease), box-shadow 0.5s var(--ease), background 0.3s var(--ease);
+  transition: background 0.3s var(--ease);
 }
 .card.soft {
   background: var(--sunken);
-  border-color: transparent;
 }
 .card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 22px var(--pad) 0;
+  padding: var(--pad) var(--pad) 0;
   gap: 12px;
 }
 .card-title {
   font-family: var(--display);
-  font-size: 19px;
+  font-size: 22px;
+  line-height: 24px;
   font-weight: 400;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
 }
 .card-sub {
   font-size: 13px;
   color: var(--text-3);
+  margin-top: 4px;
 }
 .card-body {
-  padding: 18px var(--pad) var(--pad);
+  padding: 18px var(--pad) 24px;
 }
 
 .grid {
@@ -1469,8 +1494,8 @@ textarea {
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
   background:
-    linear-gradient(to right, var(--surface) 30%, transparent) left / 24px 100% no-repeat local,
-    linear-gradient(to left, var(--surface) 30%, transparent) right / 24px 100% no-repeat local,
+    linear-gradient(to right, var(--card) 30%, transparent) left / 24px 100% no-repeat local,
+    linear-gradient(to left, var(--card) 30%, transparent) right / 24px 100% no-repeat local,
     radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, 0.12), transparent) left / 10px 100% no-repeat scroll,
     radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, 0.12), transparent) right / 10px 100% no-repeat scroll;
 }
@@ -2830,8 +2855,8 @@ tr.row-offer > td {
   font-size: 13.5px;
 }
 .offer-strip.none {
-  background: var(--surface-2);
-  border-color: var(--line);
+  background: var(--sunken);
+  border-color: transparent;
   color: var(--text-2);
 }
 .perk {
@@ -3006,8 +3031,7 @@ tr.row-offer > td {
   background: var(--surface-2);
 }
 .table-wrap.boxed {
-  border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 /* Row actions appear on hover (and on keyboard focus), not on every row at once. */
@@ -3265,22 +3289,16 @@ a.palette-item {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 18px;
+  padding: var(--pad) var(--pad) 24px;
   border-radius: 20px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease), border-color 0.25s var(--ease);
-}
-.cmp-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.35);
+  background: var(--card);
+  border: 0;
 }
 .cmp-card.baseline {
   background: color-mix(in srgb, var(--tint-soft) 55%, var(--surface));
 }
 .cmp-card.better {
-  border-color: color-mix(in srgb, var(--better) 55%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--better) 25%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--better) 55%, transparent);
 }
 .cmp-co {
   font-weight: 500;
