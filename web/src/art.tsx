@@ -163,13 +163,26 @@ export function CoLogo({ name, domain, size = 32 }: { name: string; domain?: str
  * Still when motion is reduced.
  */
 export function Scene({ variant = "today", height = 380 }: { variant?: "today" | "apply" | "signin"; height?: number | string }) {
-  const [look, setLook] = useState({ x: -0.3, y: 0.1 });
+  // x and y place the pointer in the window, for the parallax; ax and ay aim the iris from the eye itself.
+  const [look, setLook] = useState({ x: -0.3, y: 0.1, ax: -0.6, ay: 0.2 });
   const frame = useRef(0);
+  const lens = useRef<SVGPathElement>(null);
   useEffect(() => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const onMove = (e: PointerEvent) => {
       cancelAnimationFrame(frame.current);
-      frame.current = requestAnimationFrame(() => setLook({ x: e.clientX / innerWidth - 0.5, y: e.clientY / innerHeight - 0.5 }));
+      frame.current = requestAnimationFrame(() => {
+        const x = e.clientX / innerWidth - 0.5;
+        const y = e.clientY / innerHeight - 0.5;
+        const box = lens.current?.getBoundingClientRect();
+        if (!box || !box.width) return setLook((was) => ({ ...was, x, y }));
+        // Straight ahead when the pointer is on the eye, turning fully once it is an eye and a half away.
+        const dx = e.clientX - (box.left + box.width / 2);
+        const dy = e.clientY - (box.top + box.height / 2);
+        const far = Math.hypot(dx, dy);
+        const turn = far ? Math.min(1, far / (box.width * 1.5)) / far : 0;
+        setLook({ x, y, ax: dx * turn, ay: dy * turn });
+      });
     };
     addEventListener("pointermove", onMove);
     return () => (removeEventListener("pointermove", onMove), cancelAnimationFrame(frame.current));
@@ -178,8 +191,8 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
   // Sign-in fills the window, so the scene is cropped from the left and the eye sits further right, clear of the words.
   const signin = variant === "signin";
   const mx = apply ? 1160 : signin ? 1250 : 1090;
-  const ix = Math.max(-1, Math.min(1, look.x * 2)) * 44;
-  const iy = Math.max(-1, Math.min(1, look.y * 2)) * 22;
+  const ix = look.ax * 44;
+  const iy = look.ay * 22;
   const px = mx - 190;
   const line = { strokeOpacity: 0.45, ...S("land-line") };
   // Parallax: nearer layers drift further against the pointer. Each layer is scaled up a touch so its
@@ -222,7 +235,7 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
         {!apply && <path d={`M${mx - 26} 236L${mx + 26} 236 ${mx + 120} 352 ${mx - 120} 352z`} fill="url(#lk-beam)" />}
         <g transform={`translate(${mx - 150} 0)`}>
           <g className="scene-blink">
-            <path d="M0 170C62 66 238 66 300 170 238 274 62 274 0 170z" strokeOpacity="0.5" strokeWidth="1.5" style={FS("lens", "night")} />
+            <path ref={lens} d="M0 170C62 66 238 66 300 170 238 274 62 274 0 170z" strokeOpacity="0.5" strokeWidth="1.5" style={FS("lens", "night")} />
             <path d="M22 178C84 250 216 250 278 178" fill="none" strokeWidth="2" strokeOpacity="0.7" style={S("lens-line")} />
             <g clipPath="url(#lk-lens)">
               <g className="scene-iris" style={{ transform: `translate(${ix.toFixed(1)}px, ${iy.toFixed(1)}px)` }}>
