@@ -259,10 +259,13 @@ export function Scene({ variant = "today", height = 380 }: { variant?: "today" |
         {!apply && (
           <g>
             <ellipse cx={mx} cy="344" rx="70" ry="16" fill="none" strokeWidth="1.5" strokeDasharray="4 6" strokeOpacity="0.9" style={S("tint")} />
-            <g className="scene-float slow" transform={`translate(${mx - 16} 312)`}>
+            {/* The float animation sets transform, so the position sits on a parent. */}
+            <g transform={`translate(${mx - 16} 312)`}>
+              <g className="scene-float slow">
               <path d="M16 4l11 6-11 6-11-6z" strokeOpacity="0.6" strokeLinejoin="round" style={FS("gem-o-1", "gem-o-line")} />
               <path d="M5 10l11 6v12L5 22z" strokeOpacity="0.6" strokeLinejoin="round" style={FS("gem-o-3", "gem-o-line")} />
               <path d="M16 16l11-6v12l-11 6z" strokeOpacity="0.6" strokeLinejoin="round" style={FS("gem-o-2", "gem-o-line")} />
+              </g>
             </g>
           </g>
         )}

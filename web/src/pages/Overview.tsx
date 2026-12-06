@@ -267,8 +267,8 @@ function Panel({ title, sub, children }: { title: string; sub: string; children:
 function Kpi({ label, value, foot }: { label: string; value: number | string | undefined; foot?: string }) {
   return (
     <div className="card soft kpi">
-      <div className="kpi-label">{label}</div>
       <div className="kpi-value num">{value ?? "–"}</div>
+      <div className="kpi-label">{label}</div>
       {foot && <div className="kpi-foot">{foot}</div>}
     </div>
   );

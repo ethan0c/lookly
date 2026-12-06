@@ -200,7 +200,7 @@ function Stat({ label, value, gem, foot, to, delay }: { label: string; value: nu
         <Gem kind={gem} size={36} />
       </div>
       <div className="row between">
-        <span className="muted">{label}</span>
+        <span className="stat-label">{label}</span>
         <span className="stat-foot">{foot}</span>
       </div>
     </button>
