@@ -210,7 +210,7 @@ export async function review(jobId: string): Promise<Review> {
       categoryLabel: category ? CATEGORY_LABEL[category] : null,
       pinned: pin,
       suggestion: pin && flags.includes("mismatch") ? suggestion(options, pin) : null,
-      locked: category === "work_auth" ? "Work authorization comes from your jev profile, one answer per country. Change it there (/profile)." : p.kind === "file" ? "Files are attached by jev." : null,
+      locked: category === "work_auth" ? "Work authorization comes from your jev profile, one answer per country. Change it in Settings, under Your details for auto-apply." : p.kind === "file" ? "Files are attached by jev." : null,
       flags,
       why: failed?.why ?? r.reviews.find((x) => x.selector === p.selector)?.why ?? null,
     };
@@ -283,6 +283,49 @@ export async function setBrowserHidden(on: boolean): Promise<{ hidden: boolean }
   hidden = on;
   await closeBrowser();
   return { hidden };
+}
+
+/* ── what jev knows about the person ────────────────────────────── */
+
+const INFO = { profile: "profile.json", policy: "policy.json" } as const;
+export type InfoKind = keyof typeof INFO;
+
+/** jev's profile (who you are, your standing answers) and policy (what the unattended run may apply to), as they are on disk. */
+export function info(): Record<InfoKind, unknown> {
+  const read = (file: string) => {
+    const f = path.join(root, "data", file);
+    return existsSync(f) ? (JSON.parse(readFileSync(f, "utf8")) as unknown) : null;
+  };
+  return { profile: read(INFO.profile), policy: read(INFO.policy) };
+}
+
+/**
+ * Saves a changed profile or policy through jev's own `put`, which checks it against jev's schema and
+ * keeps the file before it as .bak. A file jev would not accept is never written; its reasons come back.
+ */
+export async function putInfo(kind: InfoKind, value: unknown): Promise<{ ok: true }> {
+  if (busy) throw new Error("jev is working on a form. Save again when it has finished.");
+  const st = jevState();
+  const tsx = path.join(st.path, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  if (!st.found || !existsSync(tsx)) throw new Error(`No usable jev-job-search checkout at ${st.path}.`);
+  const dir = path.join(DATA_DIR, "tmp");
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `put-${kind}-${Date.now()}.json`);
+  writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+  try {
+    const { code, output } = await new Promise<{ code: number; output: string }>((resolve) => {
+      const child = spawn(tsx, ["src/cli.ts", "put", kind, "--file", file], { cwd: st.path, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+      let output = "";
+      child.stdout.on("data", (b: Buffer) => (output += b.toString()));
+      child.stderr.on("data", (b: Buffer) => (output += b.toString()));
+      child.on("close", (c) => resolve({ code: c ?? 1, output }));
+      child.on("error", (err) => resolve({ code: 1, output: err.message }));
+    });
+    if (code !== 0) throw new Error(/unknown command/i.test(output) ? "This jev checkout has no put command. Update jev-job-search." : `jev did not accept it:\n${output.trim().split("\n").slice(-8).join("\n")}`);
+    return { ok: true };
+  } finally {
+    rmSync(file, { force: true });
+  }
 }
 
 /* ── running jev ────────────────────────────────────────────────── */

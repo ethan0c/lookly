@@ -1,3 +1,4 @@
+import { JevInfo } from "./JevInfo";
 import { useEffect, useRef, useState } from "react";
 import { Bot, CalendarRange, Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Sheet, ShieldCheck, Wand2 } from "../icons";
 import { api, type AppState } from "../api";
@@ -397,7 +398,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <Wand2 size={16} /> jev-job-search
               </div>
-              <div className="set-desc">The checkout Lookly drives for auto-apply. Lookly runs jev's own commands and reads its files; it never writes them.</div>
+              <div className="set-desc">The checkout Lookly drives for auto-apply. Lookly runs jev's own commands and reads its files. Your details and the auto-apply rules are further down this page.</div>
             </div>
             <div className="stack">
               <div className="row">
@@ -481,6 +482,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
           </div>
         </div>
       </div>
+      {state.jev?.found && <JevInfo />}
     </div>
   );
 }

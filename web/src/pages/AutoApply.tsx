@@ -132,6 +132,9 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
               </option>
             ))}
           </select>
+          <button className="link-arrow" onClick={() => navigate("/settings?jev=1")} title="What jev writes into forms, and the rules the unattended run follows">
+            Your details and rules <ArrowRight />
+          </button>
           <button className="btn-chip" onClick={switchBrowser} disabled={!!q.data?.active} title="Where jev's Chrome runs">
             {hidden ? "Browser hidden" : "Browser window shown"}
             <span className="chip-icon">{hidden ? <EyeOff /> : <Eye />}</span>

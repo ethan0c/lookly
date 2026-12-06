@@ -380,6 +380,8 @@ route("GET", "/api/jev/review/:id", ({ params }) => wrap(() => jev.review(String
 route("POST", "/api/jev/prepare/:id", ({ params }) => wrap(() => jev.prepare(String(params.id))));
 route("POST", "/api/jev/amend/:id", ({ params, body }) => wrap(() => jev.amend(String(params.id), z.object({ edits: z.array(jev.Edit).min(1).max(200) }).parse(body).edits)));
 route("POST", "/api/jev/send/:id", ({ params, body }) => wrap(() => jev.send(String(params.id), z.object({ confirmed: z.array(z.string()).max(500) }).parse(body).confirmed)));
+route("GET", "/api/jev/info", () => wrap(() => jev.info()));
+route("POST", "/api/jev/info/:kind", ({ params, body }) => wrap(() => jev.putInfo(z.enum(["profile", "policy"]).parse(params.kind), z.object({ value: z.record(z.string(), z.unknown()) }).parse(body).value)));
 route("POST", "/api/jev/auto", ({ body }) => wrap(() => jev.autoApply(z.object({ count: z.number().int().min(1).max(25) }).parse(body).count)));
 route("POST", "/api/jev/auto/stop", () => wrap(() => jev.stopAuto()));
 route("POST", "/api/jev/skip/:id", ({ params, body }) => wrap(() => jev.skip(String(params.id), z.object({ reason: z.string().min(1).max(200) }).parse(body).reason)));
