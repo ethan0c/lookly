@@ -80,7 +80,7 @@ function OfferStrip({ offers }: { offers: Partial<Record<Employment, Offer>> | u
       {list.map(([type, o]) => (
         <span key={type} title={keepTitle(o.keep, null)}>
           Your {TYPE_LABEL[type].toLowerCase()} offer: <b>{o.company}</b>, {o.keep.unit === "hour" ? `$${o.amount}/hr` : `$${Math.round(o.amount / 1000)}k/yr`}, leaves about{" "}
-          <b>{o.keep.unit === "hour" ? `$${o.keep.amount.toFixed(2)}/hr` : `$${Math.round(o.keep.amount / 1000)}k/yr`}</b> after living in {o.keep.place}.
+          <b>{o.keep.unit === "hour" ? `$${o.keep.amount.toFixed(2)}/hr` : `$${Math.round(o.keep.amount / 1000)}k/yr`}</b> after living costs {o.keep.known ? `in ${o.keep.place}` : "at US-average prices (add the offer's city in Settings for a closer figure)"}.
         </span>
       ))}
       <span>Green figures would leave you more.</span>
