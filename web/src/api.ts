@@ -7,7 +7,10 @@ export type Employment = "internship" | "full_time" | "contract" | "part_time" |
 /** Why a figure is shown as projected: it was old, undated or thinly sourced. `from` is the figure on file. */
 export type Projection = { from: number; year: number; why: string };
 /** Pay on file. With `projected`, `amount` is the projection for the coming summer. */
-export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string; origin?: string | null; projected?: Projection | null };
+export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string; origin?: string | null; projected?: Projection | null; keep?: Keep | null; vs?: number | null; offer?: boolean };
+/** What a figure leaves after rent and everyday spending where the job is, with perks counted: per hour of a summer, or per year. */
+export type Keep = { amount: number; unit: "hour" | "year"; place: string; known: boolean; lines: string[] };
+export type Housing = "provided" | "stipend" | "home" | "none";
 
 export type Application = {
   id: number;
@@ -52,8 +55,9 @@ export type InboxItem = { gmail_id: string; sender: string; sender_name: string;
 export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null; mode?: string; ai?: number; found?: number; ignored?: number; failures?: number; passes?: { key: string; label: string; hits: number; complete: boolean }[] };
 export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean; cancelled?: boolean };
 export type News = { id: number; kind: string; at: string; company: string; role: string; application_id: number };
-export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null; projected: (Projection & { amount: number }) | null };
-export type CompData = { rows: Compensation[]; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean; target?: number };
+export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null; projected: (Projection & { amount: number }) | null; offer: number; housing: Housing | null; housing_value: number | null; signing: number | null; perks: string | null; keep: Keep | null; vs: number | null };
+export type Offer = { id: number; company: string; amount: number; keep: Keep };
+export type CompData = { rows: Compensation[]; offers?: Partial<Record<Employment, Offer>>; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean; target?: number };
 export type Audit = {
   range: { from: string | null; to: string | null };
   ai: boolean;
