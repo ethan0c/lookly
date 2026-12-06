@@ -59,8 +59,8 @@ function Shell() {
     setSyncing(true);
     try {
       const r = await syncAll((t) => t.more && toast(`${t.scanned} emails read so far…`));
-      toast(`${r.scanned} emails read · ${r.added} new · ${r.updated} updated · ${r.pending} to check${r.failures ? ` · ${r.failures} the AI reader could not read` : ""}`, r.failures > 0);
-      if (!r.failures) sound.success();
+      toast(`${r.cancelled ? "Sync cancelled · " : ""}${r.scanned} emails read · ${r.added} new · ${r.updated} updated · ${r.pending} to check${r.failures ? ` · ${r.failures} the AI reader could not read` : ""}`, r.failures > 0);
+      if (!r.failures && !r.cancelled) sound.success();
       setBump((b) => b + 1);
     } catch (e) {
       toast((e as Error).message, true);
@@ -70,10 +70,23 @@ function Shell() {
     }
   };
 
+  const [cancelling, setCancelling] = useState(false);
+  const cancelSync = async () => {
+    setCancelling(true);
+    try {
+      await api("/api/sync/cancel", { method: "POST" });
+      toast("Stopping. It finishes the few emails it is on; everything read so far is kept.");
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   const s = state.data;
   if (state.signIn) return <SignIn />;
   const hosted = s?.mode === "hosted";
   const live = syncing || !!s?.syncing;
+  // The stop request is spent once nothing is running.
+  if (!live && cancelling) setCancelling(false);
   const nav = [
     { to: "/", label: "Today" },
     { to: "/applications", label: "Applications" },
@@ -125,10 +138,17 @@ function Shell() {
               <LogOut />
             </a>
           )}
-          <button className="btn primary" disabled={live || !s?.gmail} onClick={runSync}>
+          {live ? (
+            <button className="btn" disabled={cancelling} onClick={cancelSync} title="Stop reading Gmail. Everything read so far is kept.">
+              <RefreshCw className="spin" />
+              {cancelling ? "Stopping" : "Cancel sync"}
+            </button>
+          ) : (
+            <button className="btn primary" disabled={live || !s?.gmail} onClick={runSync}>
             <RefreshCw className={live ? "spin" : ""} />
             Sync now
           </button>
+          )}
         </div>
         <span className={`top-progress ${live ? "on" : ""}`} aria-hidden />
       </header>
@@ -162,6 +182,9 @@ function syncNote(s: AppState): { text: string; why?: string } {
   const complete = good ? `Synced ${ago(good)}` : null;
   // A run newer than the last complete one that did not finish the job.
   if (last && (!good || last.started_at > good)) {
+    // A run you cancelled, or one cut off by a restart, did not fail: it stopped, and the next one carries on.
+    const stopped = /^Cancelled by you/.test(last.error ?? "") ? "cancelled" : /^Stopped part way/.test(last.error ?? "") ? "interrupted" : null;
+    if (stopped) return { text: complete ? `${complete} · last run ${stopped}` : `Sync ${stopped} ${ago(last.finished_at)}`, why: last.error ?? undefined };
     if (last.error) return { text: complete ? `${complete} · last try failed` : `Sync failed ${ago(last.finished_at)}`, why: last.error };
     if (last.more) return { text: complete ? `${complete} · more to read` : `Partly synced ${ago(last.finished_at)}`, why: "The last run stopped with mail still unread. Sync again to continue." };
   }
