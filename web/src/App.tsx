@@ -74,8 +74,9 @@ function Shell() {
   const cancelSync = async () => {
     setCancelling(true);
     try {
-      await api("/api/sync/cancel", { method: "POST" });
-      toast("Stopping. It finishes the few emails it is on; everything read so far is kept.");
+      const r = await api<{ stopping: boolean; cleared: boolean }>("/api/sync/cancel", { method: "POST" });
+      toast(r.stopping ? "Stopping. It finishes the few emails it is on; everything read so far is kept." : r.cleared ? "Nothing was actually running: that was left over from a restart. Cleared." : "Nothing is running.");
+      void state.reload();
     } catch (e) {
       toast((e as Error).message, true);
     }

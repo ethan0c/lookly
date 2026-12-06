@@ -164,14 +164,14 @@ const LABEL: Record<Employment, string> = { internship: "internship (hourly pay)
  * Looks up public pay for a company and role with Claude's web search. Returns null when no figure
  * with a source was found. The figure is an estimate of what the employer has paid, never an offer.
  */
-export async function research(company: string, role: string | null, type: Employment): Promise<Researched | null> {
-  const ask = `Find what ${company} has paid for ${role ? `"${role}"` : "this kind of role"}, ${LABEL[type] || type}, in the United States unless the role names another country. Prefer, in order: the employer's own job posting with a pay range, a pay-transparency disclosure, then a reputable pay dataset such as Levels.fyi. Give the figures, the year they describe, the location, and the exact address of the page each comes from. If you cannot find a figure tied to a page, say so plainly; do not estimate.`;
+/** One web search conversation: what Claude wrote down, and the pages the search returned. `only` keeps the search to those sites. */
+async function searchNotes(ask: string, only?: string[]): Promise<{ notes: string; seen: Set<string> } | null> {
   const messages: Anthropic.Beta.BetaMessageParam[] = [{ role: "user", content: ask }];
   const seen = new Set<string>();
   let notes = "";
   // A long search can pause; sending the turn back lets the server carry on.
   for (let i = 0; i < 4; i++) {
-    const res = await client().beta.messages.create({ model: AI.model, max_tokens: 4000, ...FALLBACK, output_config: { effort: "low" }, tools: [{ type: "web_search_20260318", name: "web_search", max_uses: 5 }], messages });
+    const res = await client().beta.messages.create({ model: AI.model, max_tokens: 4000, ...FALLBACK, output_config: { effort: "low" }, tools: [{ type: "web_search_20260318", name: "web_search", max_uses: only ? 3 : 5, ...(only ? { allowed_domains: only } : {}) }], messages });
     if (res.stop_reason === "refusal") return null;
     for (const b of res.content) {
       if (b.type === "text") notes += b.text;
@@ -180,7 +180,25 @@ export async function research(company: string, role: string | null, type: Emplo
     if (res.stop_reason !== "pause_turn") break;
     messages.push({ role: "assistant", content: res.content });
   }
-  if (!notes.trim() || !seen.size) return null;
+  return notes.trim() && seen.size ? { notes, seen } : null;
+}
+
+/** The pay dataset asked first: it lists internship hourly pay and full-time totals by company and level. */
+const FIRST_SOURCE = { name: "Levels.fyi", domains: ["levels.fyi"] };
+
+export async function research(company: string, role: string | null, type: Employment): Promise<Researched | null> {
+  const what = `what ${company} has paid for ${role ? `"${role}"` : "this kind of role"}, ${LABEL[type] || type}, in the United States unless the role names another country`;
+  const rules = "Give the figures, the year they describe, the location, and the exact address of the page each comes from. If you cannot find a figure tied to a page, say so plainly; do not estimate.";
+  // Levels.fyi first, on its own. Only when it has nothing is the wider web searched.
+  const first = await searchNotes(`Find ${what}, on ${FIRST_SOURCE.name} only. ${type === "internship" ? "Its internship pages give hourly pay by company." : "Its company salary pages give base, stock, bonus and total by level; use the entry level unless the role names another."} ${rules}`, FIRST_SOURCE.domains);
+  const fromFirst = first ? await figureFrom(company, role, type, first.notes, first.seen) : null;
+  if (fromFirst) return fromFirst;
+  const wide = await searchNotes(`Find ${what}. Prefer, in order: the employer's own job posting with a pay range, a pay-transparency disclosure, then a reputable pay dataset. ${rules}`);
+  return wide ? figureFrom(company, role, type, wide.notes, wide.seen) : null;
+}
+
+/** Turns search notes into one figure. Null unless the figure comes with a page the search itself returned. */
+async function figureFrom(company: string, role: string | null, type: Employment, notes: string, seen: Set<string>): Promise<Researched | null> {
   const out = await client().beta.messages.parse({
     model: AI.model,
     max_tokens: 2000,

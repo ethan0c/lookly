@@ -279,8 +279,7 @@ route("POST", "/api/sync", async () => {
 
 // Goes over the whole range again for missed assessments, interviews and rejections.
 route("POST", "/api/sync/cancel", async () => {
-  await cancelSync();
-  return { ok: true, running: await isSyncing() };
+  return { ok: true, ...(await cancelSync(!HOSTED)) };
 });
 
 route("POST", "/api/verify", async () => {

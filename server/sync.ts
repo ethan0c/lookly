@@ -60,13 +60,31 @@ export type SyncResult = { scanned: number; added: number; updated: number; pend
 
 const CANCELLED = "Cancelled by you. Everything read before that is saved, and the next sync carries on.";
 
-/** Asks the run that is working now to stop. It finishes the few emails it is on and reads no more. */
-export async function cancelSync(): Promise<void> {
+/** Runs going on in this process, and a stop asked of them. A run in another process (the hosted app) reads the saved request instead. */
+let running = 0;
+let stopNow = false;
+
+/**
+ * Stops the reading of Gmail. A run in this process finishes the few emails it is on and reads no
+ * more. When nothing is running here and `clearLeftover` is set (Lookly on the Mac), the "syncing"
+ * state is a lock left by a process that was restarted mid-run: it is cleared at once, and the run
+ * it belonged to is closed as interrupted.
+ */
+export async function cancelSync(clearLeftover: boolean): Promise<{ stopping: boolean; cleared: boolean }> {
   await setSetting("syncCancel", new Date().toISOString());
+  if (running > 0) {
+    stopNow = true;
+    return { stopping: true, cleared: false };
+  }
+  if (!clearLeftover) return { stopping: await isSyncing(), cleared: false };
+  const had = (await q<{ key: string }>("DELETE FROM settings WHERE key = 'lock:sync' RETURNING key")).length > 0;
+  await closeInterrupted();
+  return { stopping: false, cleared: had };
 }
 
 /** True when the person asked for a stop after this run began. */
 async function cancelledSince(started: number): Promise<boolean> {
+  if (stopNow) return true;
   const at = Date.parse(await getSetting<string>("syncCancel", ""));
   return Number.isFinite(at) && at >= started;
 }
@@ -87,6 +105,8 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
   if (!lock) throw new Error("A sync is already running. Try again in a few minutes.");
   // The lock is short so a run that dies frees it soon; a run that is still working keeps renewing it.
   const beat = setInterval(() => void renewLock("sync", lock).catch(() => {}), SYNC.lockMs / 3);
+  running++;
+  stopNow = false;
   await closeInterrupted();
   const started = Date.now();
   const useAi = aiEnabled() && !given;
@@ -122,6 +142,10 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     const pool = new Set<string>(retry);
     const skip = new Set(seen);
     for (const pass of PASSES.filter((p) => mode === "sync" || VERIFY.includes(p.key))) {
+      if (await cancelledSince(started)) {
+        out.cancelled = true;
+        break;
+      }
       const hit = await mail.search(syncQuery(since, pass, until), SYNC.maxMessages, skip);
       for (const id of hit.ids) {
         if (!seen.has(id)) pool.add(id);
@@ -130,7 +154,7 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
       passes.push({ key: pass.key, label: pass.label, hits: hit.ids.length, complete: !hit.more });
       if (hit.more) out.more = true;
     }
-    const ids = [...pool];
+    const ids = out.cancelled ? [] : [...pool];
     found = ids.length;
     // Gmail lists newest first. Within this run, process older mail first so a receipt can precede its reply.
     ids.reverse();
@@ -170,6 +194,7 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     throw err;
   } finally {
     clearInterval(beat);
+    running--;
     await releaseLock("sync", lock);
   }
 }
@@ -236,6 +261,8 @@ export async function resortInbox(given?: MailClient): Promise<SyncResult> {
   if (!lock) throw new Error("A sync is running. Try again when it has finished.");
   const started = Date.now();
   const out: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, failures: 0, more: false };
+  running++;
+  stopNow = false;
   try {
     const useAi = aiEnabled() && !given;
     const mail = useAi ? await client() : (given ?? null);
@@ -245,6 +272,10 @@ export async function resortInbox(given?: MailClient): Promise<SyncResult> {
     const waiting = await q<InboxItem>(`SELECT * FROM inbox WHERE state = 'pending'${useAi ? " AND (ai <> 1 OR reason LIKE 'no application to %')" : ""} ORDER BY received_at`);
     const step = useAi ? AI.concurrency : 50;
     for (let i = 0; i < waiting.length; i += step) {
+      if (await cancelledSince(started)) {
+        out.cancelled = true;
+        break;
+      }
       if (Date.now() - started > SYNC.budgetMs) {
         // Stop asking for more once a whole call makes no headway (every read failed).
         out.more = out.failures < out.scanned;
@@ -261,6 +292,7 @@ export async function resortInbox(given?: MailClient): Promise<SyncResult> {
     await sweepExpired();
     return out;
   } finally {
+    running--;
     await releaseLock("sync", lock);
   }
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink, Plus, Search, Trash2 } from "../icons";
 import { api, useData, type CompData, type Compensation, type Employment } from "../api";
 import { fmtDate, SkelTable, TYPE_LABEL, useToast } from "../ui";
@@ -47,6 +47,42 @@ export function PayPage() {
     } finally {
       setBusy(null);
     }
+  };
+
+  // Every company with no figure, one after another. It can be stopped; what was found so far is kept.
+  const [all, setAll] = useState<{ done: number; of: number; found: number } | null>(null);
+  const stopAll = useRef(false);
+  const researchAll = async (list: { company: string; role: string; type: Employment }[]) => {
+    if (!confirm(`Search the web for pay at ${list.length} compan${list.length === 1 ? "y" : "ies"}? Levels.fyi is tried first, then the wider web. Each search uses the AI reader, so this costs a little per company.`)) return;
+    stopAll.current = false;
+    let found = 0;
+    let failed = 0;
+    setAll({ done: 0, of: list.length, found });
+    for (let i = 0; i < list.length && !stopAll.current; i++) {
+      const m = list[i]!;
+      setBusy(`${m.company}|${m.type}`);
+      try {
+        const r = await api<{ found: boolean }>("/api/compensation/research", { method: "POST", body: { company: m.company, role: m.role, type: m.type } });
+        if (r.found) {
+          found++;
+          void reload();
+        }
+      } catch {
+        // Three in a row is the service, not the company: stop instead of failing down the whole list.
+        if (++failed >= 3) {
+          toast("The research keeps failing, so it stopped. Try again later.", true);
+          break;
+        }
+        setAll({ done: i + 1, of: list.length, found });
+        continue;
+      }
+      failed = 0;
+      setAll({ done: i + 1, of: list.length, found });
+    }
+    setBusy(null);
+    setAll(null);
+    toast(`${found} of ${list.length} compan${list.length === 1 ? "y" : "ies"} now have a sourced figure${stopAll.current ? " (stopped early)" : ""}. The rest stay "Not available".`);
+    void reload();
   };
 
   const remove = async (c: Compensation) => {
@@ -219,10 +255,28 @@ export function PayPage() {
             <div className="card-title">Not available yet</div>
             <div className="card-sub">
               {data?.ai
-                ? "Companies you applied to with no sourced figure. Research searches the public web and keeps a figure only when it comes with a link to the page it is from."
+                ? "Companies you applied to with no sourced figure. Research tries Levels.fyi first, then the wider web, and keeps a figure only when it comes with a link to the page it is from."
                 : "Companies you applied to with no sourced figure. Add one by hand, or set ANTHROPIC_API_KEY to research them."}
             </div>
           </div>
+          {data?.ai && missing.length > 0 && (
+            <div className="row">
+              {all && (
+                <span className="faint num" style={{ fontSize: 12.5 }}>
+                  {all.done} of {all.of} searched · {all.found} found
+                </span>
+              )}
+              {all ? (
+                <button className="btn" onClick={() => (stopAll.current = true)}>
+                  Stop
+                </button>
+              ) : (
+                <button className="btn primary" disabled={busy !== null} onClick={() => researchAll(missing)}>
+                  <Search /> Research all {missing.length}
+                </button>
+              )}
+            </div>
+          )}
         </div>
         <div className="table-wrap">
           <table className="t" style={{ fontSize: 13 }}>

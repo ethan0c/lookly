@@ -383,3 +383,22 @@ test("an ignored employer is taken off the record and its later mail is set asid
   assert.equal((await listApplications()).length, 2);
   assert.deepEqual((await q<{ reason: string }>("SELECT reason FROM inbox WHERE gmail_id IN ('c', 'd')")).map((r) => r.reason), ["you chose to ignore mercor", "you chose to ignore mercor"]);
 });
+
+test("a cancelled sync stops reading, keeps what it read, and is not counted as a complete run", async () => {
+  await useMemoryDb();
+  const mail: MailClient = {
+    email: "owner@example.com",
+    async search(query) { return query.includes("-category:promotions") ? { ids: ["a"], more: false } : { ids: [], more: false }; },
+    async brief(id) { return { id, from: "jobs@acme.com", fromName: "Acme", subject: "Thank you for applying to Acme", snippet: "We received your application for the Software Engineer Intern role.", receivedAt: SYNC.earliestMailAt + 1000 }; },
+  };
+  // A stop asked for while the run is under way: stamped ahead of the clock so it counts as after the start.
+  await setSetting("syncCancel", new Date(Date.now() + 60_000).toISOString());
+  const stopped = await sync("manual", mail);
+  assert.deepEqual([stopped.cancelled, stopped.scanned, stopped.more], [true, 0, false]);
+  assert.equal(await getSetting("lastGoodSync", null), null);
+  assert.match(String((await q<{ error: string }>("SELECT error FROM sync_runs ORDER BY id DESC LIMIT 1"))[0]?.error), /^Cancelled by you/);
+  // An old request does not stop the next run.
+  await setSetting("syncCancel", new Date(Date.now() - 60_000).toISOString());
+  const next = await sync("manual", mail);
+  assert.deepEqual([next.cancelled ?? false, next.scanned], [false, 1]);
+});
