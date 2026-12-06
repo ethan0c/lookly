@@ -299,7 +299,7 @@ export function checked(f: Raw | null | undefined, type: Employment, notes: stri
   // stipend is turned into one for the whole summer, which is how it is stored.
   const stipend = real(f.housing_stipend);
   const housingValue = f.housing === "stipend" && stipend !== null && stipend <= 50_000 ? Math.round(f.housing_stipend_per === "month" ? stipend * SUMMER.months : stipend) : null;
-  const housing = f.housing === "stipend" && housingValue === null ? null : f.housing;
+  const housing = f.housing === "stipend" && housingValue === null ? null : (f.housing ?? null);
   const signing = real(f.signing);
   const { found: _found, monthly: _monthly, same_kind: _same, housing_stipend: _s, housing_stipend_per: _p, ...rest } = { ...fig, note: notes2.join(" ") || null };
   return {
