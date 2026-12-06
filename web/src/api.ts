@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Status = "applied" | "action" | "assessment" | "interview" | "offer" | "rejected" | "closed" | "withdrawn";
-export type Stage = "application" | "assessment" | "interview" | "offer";
-export type Kind = "confirmation" | "rejection" | "assessment" | "interview" | "offer" | "action";
+export type Status = "applied" | "review" | "action" | "assessment" | "assessment_done" | "recruiter" | "interview" | "interview_scheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejected" | "withdrawn" | "closed";
+export type Stage = "application" | "assessment" | "interview" | "final" | "offer";
+export type Kind = "confirmation" | "action" | "assessment" | "assessment_reminder" | "assessment_done" | "recruiter" | "interview" | "interview_scheduled" | "interview_rescheduled" | "interview_done" | "final_round" | "offer" | "offer_accepted" | "offer_declined" | "offer_expired" | "rejection" | "closed" | "withdrawal";
+export type Employment = "internship" | "full_time" | "contract" | "part_time" | "other";
+export type Pay = { amount: number; unit: "hour" | "year"; currency: string; year: number | null; source_url: string | null; source_name: string | null; confidence: string };
 
 export type Application = {
   id: number;
@@ -23,12 +25,50 @@ export type Application = {
   created_at: string;
   last_event?: string | null;
   events?: number;
+  employment_type: Employment | null;
+  recruiter_name: string | null;
+  recruiter_email: string | null;
+  offer_comp: string | null;
+  also_known?: string | null;
+  assessment_at?: string | null;
+  interview_at?: string | null;
+  rejection_at?: string | null;
+  last_gmail?: string | null;
+  kind?: Employment | null;
+  cycle?: string | null;
+  pay?: Pay | null;
 };
-export type Event = { id: number; application_id: number; kind: string; at: string; subject: string | null; sender: string | null; gmail_id: string | null; detail: string | null };
+export type Event = { id: number; application_id: number; kind: string; at: string; subject: string | null; sender: string | null; gmail_id: string | null; detail: string | null; occurs_at: string | null; evidence: string | null; confidence: number | null; platform: string | null; round: string | null };
 export type Known = { id: number; company: string; role: string; job_id: string | null };
-export type InboxItem = { gmail_id: string; sender: string; sender_name: string; subject: string; snippet: string; received_at: string; kind: Kind | null; company: string | null; role: string | null; application_id: number | null; reason: string; candidates: Known[] };
-export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null };
-export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; more: boolean };
+export type InboxItem = { gmail_id: string; sender: string; sender_name: string; subject: string; snippet: string; received_at: string; kind: Kind | null; company: string | null; role: string | null; application_id: number | null; reason: string; candidates: Known[]; ai?: number; confidence?: number | null; evidence?: string | null };
+export type SyncRun = { id: number; started_at: string; finished_at: string | null; trigger: string; scanned: number; added: number; updated: number; pending: number; more: number; error: string | null; mode?: string; ai?: number; found?: number; ignored?: number; failures?: number; passes?: { key: string; label: string; hits: number; complete: boolean }[] };
+export type SyncResult = { scanned: number; added: number; updated: number; pending: number; ignored: number; failures: number; more: boolean };
+export type News = { id: number; kind: string; at: string; company: string; role: string; application_id: number };
+export type Compensation = { id: number; company: string; role: string | null; level: string | null; employment_type: Employment; hourly: number | null; base: number | null; stock: number | null; bonus: number | null; total: number | null; currency: string; location: string | null; year: number | null; source_url: string | null; source_name: string | null; retrieved_at: string; confidence: "high" | "medium" | "low"; origin: "manual" | "research" | "import"; note: string | null };
+export type CompData = { rows: Compensation[]; applied: { company: string; role: string; type: Employment; has: boolean; n: number }[]; ai: boolean };
+export type Audit = {
+  range: { from: string | null; to: string | null };
+  ai: boolean;
+  model: string | null;
+  lastGoodSync: string | null;
+  verifiedAt: string | null;
+  complete: boolean;
+  gaps: string[];
+  retrieved: number;
+  relevant: number;
+  excluded: number;
+  filed: number;
+  uncertain: number;
+  readByAi: number;
+  failures: number;
+  applications: number;
+  applicationsFromEmail: number;
+  merged: number;
+  passes: { key: string; label: string; terms: number }[];
+  runs: SyncRun[];
+  excludedMail: { gmail_id: string; sender: string; sender_name: string; received_at: string; reason: string; ai: number }[];
+  failedMail: { gmail_id: string; sender: string; sender_name: string; subject: string; received_at: string; state: string }[];
+};
 
 /** Thrown when the hosted app wants a sign-in. */
 export class SignInNeeded extends Error {}
@@ -36,9 +76,13 @@ export type AppState = {
   mode: "hosted" | "local";
   owner: string | null;
   gmail: { email: string; connectedAt: string } | null;
+  sheets: { email: string; connectedAt: string } | null;
+  ai: { enabled: boolean; model: string | null };
+  range: { from: string | null; to: string | null };
+  news: News[];
   hasClient: boolean;
   syncing: boolean;
-  settings: { syncTime: string; autoSync: boolean; lastGoodSync: string | null; pinned: Record<string, string> };
+  settings: { syncTime: string; autoSync: boolean; syncEvery: "daily" | "weekly"; notify: boolean; scanFrom: string | null; scanTo: string | null; lastGoodSync: string | null; pinned: Record<string, string> };
   runs: SyncRun[];
   jev: { path: string; found: boolean; profile: boolean; queue: boolean; amend: boolean } | null;
   pendingInbox: number;
@@ -46,6 +90,29 @@ export type AppState = {
 export type Stats = {
   total: number;
   active: number;
+  companies: number;
+  metrics: {
+    assessmentInvites: number;
+    assessmentsDone: number;
+    interviewInvites: number;
+    interviewsDone: number;
+    finalRounds: number;
+    rejections: number;
+    offers: number;
+    outstanding: number;
+    quiet: number;
+    assessmentRate: number;
+    interviewRate: number;
+    offerRate: number;
+    postInterviewRejectionRate: number;
+    interviewToOffer: number;
+    avgResponseDays: number | null;
+  };
+  monthly: { month: string; applied: number; rejected: number }[];
+  byCompany: { name: string; n: number }[];
+  byType: { name: string; n: number }[];
+  topPay: Record<"internship" | "full_time" | "contract", ({ company: string; role: string } & Pay)[]>;
+  options: { companies: string[]; cycles: string[]; types: string[] };
   byStatus: Record<Status, number>;
   funnel: { stage: Stage; n: number }[];
   responseRate: number;
@@ -146,13 +213,41 @@ export async function waitTask(id: string, onTick?: (t: Task) => void): Promise<
 
 /** Reads Gmail until the sync says it has read everything (a first sync on Vercel takes several runs). */
 export async function syncAll(onStep?: (total: SyncResult) => void): Promise<SyncResult> {
-  const total: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, more: false };
-  for (let i = 0; i < 40; i++) {
-    const r = await api<SyncResult>("/api/sync", { method: "POST" });
-    for (const k of ["scanned", "added", "updated", "pending", "ignored"] as const) total[k] += r[k];
+  return runAll("/api/sync", onStep);
+}
+
+/** The verification run: the whole range again, for assessments, interviews and rejections that were missed. */
+export const verifyAll = (onStep?: (total: SyncResult) => void) => runAll("/api/verify", onStep);
+
+async function runAll(path: string, onStep?: (total: SyncResult) => void): Promise<SyncResult> {
+  const total: SyncResult = { scanned: 0, added: 0, updated: 0, pending: 0, ignored: 0, failures: 0, more: false };
+  // A long first read with the AI reader takes many short runs on Vercel.
+  for (let i = 0; i < 200; i++) {
+    const r = await api<SyncResult>(path, { method: "POST" });
+    for (const k of ["scanned", "added", "updated", "pending", "ignored", "failures"] as const) total[k] += r[k] ?? 0;
     total.more = r.more;
     onStep?.(total);
     if (!r.more) break;
   }
   return total;
+}
+
+/**
+ * Exports the workbook. "sheets" makes a Google Sheet and opens it; if that fails, or for "xlsx", the
+ * Excel file is saved instead. Returns a sentence saying what happened.
+ */
+export async function exportBook(format: "xlsx" | "sheets", ids?: number[]): Promise<string> {
+  const out = await api<{ file?: { name: string; data: string }; sheet?: { url: string }; sheetError?: string }>("/api/export", { method: "POST", body: { format, ...(ids ? { ids } : {}) } });
+  if (out.sheet) {
+    window.open(out.sheet.url, "_blank", "noopener");
+    return "Google Sheet created in your Drive";
+  }
+  if (out.file) {
+    const bytes = Uint8Array.from(atob(out.file.data), (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: out.file.name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+  return out.sheetError ? `Google Sheets did not work (${out.sheetError}). The Excel file was saved instead.` : "Excel file saved";
 }

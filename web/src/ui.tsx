@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { CircleCheck, CircleX, ClipboardList, FileCheck2, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Video, type LucideIcon } from "lucide-react";
-import type { Stage, Status } from "./api";
+import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type LucideIcon } from "lucide-react";
+import type { Employment, Pay, Stage, Status } from "./api";
 
 /* ── status & stage ────────────────────────────────────────── */
 
@@ -9,15 +9,35 @@ export const STATUS: Record<Status, { label: string; color: string }> = {
   action: { label: "Action needed", color: "var(--s-action)" },
   assessment: { label: "Assessment", color: "var(--s-assessment)" },
   interview: { label: "Interview", color: "var(--s-interview)" },
-  offer: { label: "Offer", color: "var(--s-offer)" },
+  offer: { label: "Offer received", color: "var(--s-offer)" },
   rejected: { label: "Rejected", color: "var(--s-rejected)" },
-  closed: { label: "Closed", color: "var(--s-closed)" },
+  closed: { label: "Position closed", color: "var(--s-closed)" },
   withdrawn: { label: "Withdrawn", color: "var(--s-withdrawn)" },
+  review: { label: "Under review", color: "var(--s-applied)" },
+  assessment_done: { label: "Assessment completed", color: "var(--s-assessment)" },
+  recruiter: { label: "Recruiter contact", color: "var(--s-action)" },
+  interview_scheduled: { label: "Interview scheduled", color: "var(--s-interview)" },
+  interview_done: { label: "Interview completed", color: "var(--s-interview)" },
+  final_round: { label: "Final round", color: "var(--s-interview)" },
+  offer_accepted: { label: "Offer accepted", color: "var(--s-offer)" },
+  offer_declined: { label: "Offer declined", color: "var(--s-closed)" },
+  offer_expired: { label: "Offer expired", color: "var(--s-closed)" },
 };
-export const STATUS_ORDER: Status[] = ["applied", "action", "assessment", "interview", "offer", "rejected", "closed", "withdrawn"];
-export const STAGES: Stage[] = ["application", "assessment", "interview", "offer"];
-export const STAGE_LABEL: Record<Stage, string> = { application: "Applied", assessment: "Assessment", interview: "Interview", offer: "Offer" };
-export const STAGE_COLOR: Record<Stage, string> = { application: "var(--s-applied)", assessment: "var(--s-assessment)", interview: "var(--s-interview)", offer: "var(--s-offer)" };
+export const STATUS_ORDER: Status[] = ["applied", "review", "action", "recruiter", "assessment", "assessment_done", "interview", "interview_scheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejected", "withdrawn", "closed"];
+/** Statuses that still wait on the employer or on you. */
+export const OPEN: Status[] = ["applied", "review", "action", "recruiter", "assessment", "assessment_done", "interview", "interview_scheduled", "interview_done", "final_round", "offer"];
+export const STAGES: Stage[] = ["application", "assessment", "interview", "final", "offer"];
+export const STAGE_LABEL: Record<Stage, string> = { application: "Applied", assessment: "Assessment", interview: "Interview", final: "Final round", offer: "Offer" };
+export const STAGE_COLOR: Record<Stage, string> = { application: "var(--s-applied)", assessment: "var(--s-assessment)", interview: "var(--s-interview)", final: "var(--s-interview)", offer: "var(--s-offer)" };
+export const TYPE_LABEL: Record<Employment | "unknown", string> = { internship: "Internship", full_time: "Full-time", contract: "Contract", part_time: "Part-time", other: "Other", unknown: "Not stated" };
+
+/** Historical pay as one short figure. Internships are hourly, full-time roles yearly; the two are never compared. */
+export function fmtPay(p: Pay | null | undefined): string {
+  if (!p) return "Not available";
+  const n = p.unit === "year" && p.amount >= 1000 ? `${Math.round(p.amount / 1000)}k` : String(Math.round(p.amount * 100) / 100);
+  return `${p.currency === "USD" ? "$" : `${p.currency} `}${n}${p.unit === "hour" ? "/hr" : "/yr"}`;
+}
+export const pct = (n: number) => `${n > 0 && n < 0.1 ? (n * 100).toFixed(1) : Math.round(n * 100)}%`;
 
 export const EVENT: Record<string, { label: string; icon: LucideIcon; color: string }> = {
   applied: { label: "Applied", icon: Send, color: "var(--text-2)" },
@@ -25,6 +45,19 @@ export const EVENT: Record<string, { label: string; icon: LucideIcon; color: str
   assessment: { label: "Assessment invite", icon: ClipboardList, color: "var(--s-assessment)" },
   interview: { label: "Interview invite", icon: Video, color: "var(--s-interview)" },
   offer: { label: "Offer", icon: Sparkles, color: "var(--s-offer)" },
+  assessment_reminder: { label: "Assessment reminder", icon: ClipboardList, color: "var(--text-2)" },
+  assessment_done: { label: "Assessment completed", icon: ClipboardCheck, color: "var(--s-assessment)" },
+  recruiter: { label: "Recruiter wrote", icon: UserRound, color: "var(--s-action)" },
+  interview_scheduled: { label: "Interview scheduled", icon: CalendarCheck, color: "var(--s-interview)" },
+  interview_rescheduled: { label: "Interview rescheduled", icon: CalendarCheck, color: "var(--s-interview)" },
+  interview_done: { label: "Interview completed", icon: Video, color: "var(--s-interview)" },
+  final_round: { label: "Final round", icon: Trophy, color: "var(--s-interview)" },
+  offer_accepted: { label: "Offer accepted", icon: Sparkles, color: "var(--s-offer)" },
+  offer_declined: { label: "Offer declined", icon: Sparkles, color: "var(--text-2)" },
+  offer_expired: { label: "Offer expired", icon: Sparkles, color: "var(--text-2)" },
+  closed: { label: "Position closed", icon: CircleX, color: "var(--text-2)" },
+  withdrawal: { label: "Withdrawn", icon: CircleX, color: "var(--text-2)" },
+  merged: { label: "Merged", icon: GitMerge, color: "var(--text-2)" },
   rejection: { label: "Rejected", icon: CircleX, color: "var(--s-rejected)" },
   action: { label: "Action needed", icon: PenLine, color: "var(--s-action)" },
   note: { label: "Note", icon: StickyNote, color: "var(--text-2)" },
@@ -58,7 +91,7 @@ export function Pill({ status }: { status: Status }) {
 
 export function StageTrack({ stage, status }: { stage: Stage; status: Status }) {
   const at = STAGES.indexOf(stage);
-  const color = status === "rejected" ? "var(--s-rejected)" : status === "closed" || status === "withdrawn" ? "var(--s-closed)" : STAGE_COLOR[stage];
+  const color = status === "rejected" ? "var(--s-rejected)" : ["closed", "withdrawn", "offer_declined", "offer_expired"].includes(status) ? "var(--s-closed)" : STAGE_COLOR[stage];
   return (
     <span className="stage-track" title={`Furthest stage: ${STAGE_LABEL[stage]}`} aria-label={`Furthest stage: ${STAGE_LABEL[stage]}`} style={{ ["--c" as string]: color }}>
       {STAGES.map((s, i) => (
@@ -221,4 +254,60 @@ function fillWeeks(data: { start: string; n: number }[]) {
     out.push({ start: k, n: by.get(k) ?? 0 });
   }
   return out.slice(-30);
+}
+
+/** Horizontal bars for a short ranked list: applications by company, by type, pay by company. */
+export function Bars({ rows, format = String, onPick }: { rows: { name: string; n: number; sub?: string }[]; format?: (n: number) => string; onPick?: (name: string) => void }) {
+  const max = Math.max(1, ...rows.map((r) => r.n));
+  if (!rows.length) return <div className="faint">Nothing to show yet.</div>;
+  return (
+    <div>
+      {rows.map((r) => (
+        <div key={r.name} className="funnel-row" style={{ cursor: onPick ? "pointer" : undefined }} onClick={() => onPick?.(r.name)} title={r.sub}>
+          <span className="muted" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {r.name}
+          </span>
+          <div className="funnel-bar">
+            <span style={{ width: `${(r.n / max) * 100}%` }} />
+          </div>
+          <span className="funnel-n num">{format(r.n)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Two series by month, as a small table of paired bars: applications sent and rejections received. */
+export function MonthlyPairs({ data }: { data: { month: string; applied: number; rejected: number }[] }) {
+  const rows = data.slice(-12);
+  const max = Math.max(1, ...rows.flatMap((r) => [r.applied, r.rejected]));
+  if (!rows.length) return <div className="faint">No dated applications yet.</div>;
+  return (
+    <div role="img" aria-label="Applications sent and rejections received per month">
+      <div className="legend" style={{ marginBottom: 10 }}>
+        <span className="row" style={{ ["--c" as string]: "var(--s-applied)" }}>
+          <i /> Applied
+        </span>
+        <span className="row" style={{ ["--c" as string]: "var(--s-rejected)" }}>
+          <i /> Rejected
+        </span>
+      </div>
+      {rows.map((r) => (
+        <div key={r.month} className="funnel-row" title={`${r.applied} applied, ${r.rejected} rejected`}>
+          <span className="muted num">{fmtDate(`${r.month}-15`, { month: "short", year: "2-digit" })}</span>
+          <div style={{ display: "grid", gap: 3 }}>
+            <div className="funnel-bar" style={{ ["--c" as string]: "var(--s-applied)" }}>
+              <span style={{ width: `${(r.applied / max) * 100}%` }} />
+            </div>
+            <div className="funnel-bar" style={{ ["--c" as string]: "var(--s-rejected)" }}>
+              <span style={{ width: `${(r.rejected / max) * 100}%` }} />
+            </div>
+          </div>
+          <span className="funnel-n num">
+            {r.applied} · {r.rejected}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
 }
