@@ -405,6 +405,19 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
     );
   };
 
+  // jev's tab for this form is gone (Chrome was closed, or the tab was): the form has to be filled again
+  // before anything can be written to it or sent. Your unsaved changes stay in the boxes meanwhile.
+  const tabGone = task?.state === "failed" && /No open tab for job/i.test(task.output);
+  const refill = () =>
+    run(
+      () => api<Task>(`/api/jev/prepare/${job.id}`, { method: "POST" }),
+      (t) => {
+        if (t.state === "done") toast(changed.length ? "Form filled again. Now write your changes to it." : "Form filled again.");
+        void r.reload();
+        onChanged();
+      },
+    );
+
   const row = (f: ReviewField) => (
     <FieldRow
       key={f.selector}
@@ -440,6 +453,9 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
               )}
             </div>
           </div>
+          <button className="btn sm" disabled={running} title="Open the form in jev's Chrome and fill it from the start" onClick={refill}>
+            {task?.step === "prepare" && task.state === "running" ? <Loader2 className="spin" /> : <Play />} Fill again
+          </button>
           <a className="btn sm" href={review.url} target="_blank" rel="noreferrer noopener">
             Form <ExternalLink />
           </a>
@@ -463,7 +479,18 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
             </div>
           </div>
         )}
-        {task && (
+        {tabGone && (
+          <div className="banner warn" style={{ margin: "14px 20px 0" }}>
+            <CircleAlert />
+            <div className="grow">
+              <b>jev no longer has this form open.</b> Its Chrome tab was closed, so there is nothing to write to or send. Fill it again{changed.length ? "; your changes stay here and can be written afterwards" : ""}.
+            </div>
+            <button className="btn sm primary" disabled={running} onClick={refill}>
+              <Play /> Fill again
+            </button>
+          </div>
+        )}
+        {task && !tabGone && (
           <div style={{ padding: "14px 20px 0" }}>
             <TaskLog task={task} />
           </div>
