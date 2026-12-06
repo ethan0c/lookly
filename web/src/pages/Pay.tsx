@@ -17,7 +17,17 @@ export function PayPage() {
   const toast = useToast();
   const [form, setForm] = useState(BLANK);
   const [adding, setAdding] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  // The companies being searched right now; several at once while researching them all.
+  const [working, setWorking] = useState<ReadonlySet<string>>(new Set());
+  const busy = working.size > 0 ? [...working][0]! : null;
+  const searching = (key: string) => working.has(key);
+  const mark = (key: string, on: boolean) =>
+    setWorking((w) => {
+      const next = new Set(w);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
   const set = (k: keyof typeof BLANK, v: string) => setForm((f) => ({ ...f, [k]: v }));
   const num = (s: string) => (s.trim() && Number.isFinite(Number(s)) ? Number(s) : null);
 
@@ -37,7 +47,7 @@ export function PayPage() {
   };
 
   const research = async (company: string, role: string, type: Employment) => {
-    setBusy(`${company}|${type}`);
+    mark(`${company}|${type}`, true);
     try {
       const r = await api<{ found: boolean }>("/api/compensation/research", { method: "POST", body: { company, role, type } });
       toast(r.found ? `Found a sourced figure for ${company}` : `No figure with a source was found for ${company}. It stays "Not available".`, !r.found);
@@ -45,41 +55,46 @@ export function PayPage() {
     } catch (e) {
       toast((e as Error).message, true);
     } finally {
-      setBusy(null);
+      mark(`${company}|${type}`, false);
     }
   };
 
-  // Every company with no figure, one after another. It can be stopped; what was found so far is kept.
+  // Every company with no figure, four at a time. It can be stopped; what was found so far is kept.
   const [all, setAll] = useState<{ done: number; of: number; found: number } | null>(null);
   const stopAll = useRef(false);
   const researchAll = async (list: { company: string; role: string; type: Employment }[]) => {
-    if (!confirm(`Search the web for pay at ${list.length} compan${list.length === 1 ? "y" : "ies"}? Levels.fyi is tried first, then the wider web. Each search uses the AI reader, so this costs a little per company.`)) return;
+    if (!confirm(`Search the web for pay at ${list.length} compan${list.length === 1 ? "y" : "ies"}? Levels.fyi and the wider web are searched together, four companies at a time. Each search uses the AI reader, so this costs a little per company.`)) return;
     stopAll.current = false;
     let found = 0;
+    let done = 0;
     let failed = 0;
+    let next = 0;
     setAll({ done: 0, of: list.length, found });
-    for (let i = 0; i < list.length && !stopAll.current; i++) {
-      const m = list[i]!;
-      setBusy(`${m.company}|${m.type}`);
-      try {
-        const r = await api<{ found: boolean }>("/api/compensation/research", { method: "POST", body: { company: m.company, role: m.role, type: m.type } });
-        if (r.found) {
-          found++;
-          void reload();
+    const lane = async () => {
+      while (next < list.length && !stopAll.current) {
+        const m = list[next++]!;
+        const key = `${m.company}|${m.type}`;
+        mark(key, true);
+        try {
+          const r = await api<{ found: boolean }>("/api/compensation/research", { method: "POST", body: { company: m.company, role: m.role, type: m.type } });
+          failed = 0;
+          if (r.found) {
+            found++;
+            void reload();
+          }
+        } catch {
+          // Several failures in a row is the service, not the companies: stop instead of failing down the whole list.
+          if (++failed >= 4 && !stopAll.current) {
+            stopAll.current = true;
+            toast("The research keeps failing, so it stopped. Try again later.", true);
+          }
+        } finally {
+          mark(key, false);
+          setAll({ done: ++done, of: list.length, found });
         }
-      } catch {
-        // Three in a row is the service, not the company: stop instead of failing down the whole list.
-        if (++failed >= 3) {
-          toast("The research keeps failing, so it stopped. Try again later.", true);
-          break;
-        }
-        setAll({ done: i + 1, of: list.length, found });
-        continue;
       }
-      failed = 0;
-      setAll({ done: i + 1, of: list.length, found });
-    }
-    setBusy(null);
+    };
+    await Promise.all(Array.from({ length: Math.min(4, list.length) }, lane));
     setAll(null);
     toast(`${found} of ${list.length} compan${list.length === 1 ? "y" : "ies"} now have a sourced figure${stopAll.current ? " (stopped early)" : ""}. The rest stay "Not available".`);
     void reload();
@@ -296,7 +311,7 @@ export function PayPage() {
                       </button>
                       {data?.ai && (
                         <button className="btn sm" disabled={busy !== null} onClick={() => research(m.company, m.role, m.type)}>
-                          <Search className={busy === `${m.company}|${m.type}` ? "spin" : ""} /> {busy === `${m.company}|${m.type}` ? "Searching" : "Research"}
+                          <Search className={searching(`${m.company}|${m.type}`) ? "spin" : ""} /> {searching(`${m.company}|${m.type}`) ? "Searching" : "Research"}
                         </button>
                       )}
                     </span>
