@@ -33,7 +33,7 @@ await db();
 // checked against today's rules. See recoverAfterRestart for why a shared database is handled gently.
 try {
   const fixed = await recoverAfterRestart(!DATABASE_URL, (await connection())?.email.toLowerCase() ?? null);
-  if (fixed && fixed.unfiled + fixed.relabelled + fixed.renamed + fixed.removed) console.log(`record repair: ${fixed.unfiled} emails taken off applications, ${fixed.relabelled} replies relabelled, ${fixed.renamed} names tidied, ${fixed.removed} empty applications removed`);
+  if (fixed && fixed.unfiled + fixed.relabelled + fixed.renamed + fixed.removed + fixed.merged) console.log(`record repair: ${fixed.unfiled} emails taken off applications, ${fixed.relabelled} replies relabelled, ${fixed.renamed} names tidied, ${fixed.removed} empty applications removed, ${fixed.merged} duplicates merged`);
 } catch (e) {
   console.error(`start-up check: ${(e as Error).message}`);
 }

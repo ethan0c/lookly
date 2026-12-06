@@ -159,13 +159,15 @@ async function closeInterrupted(): Promise<void> {
  * database the hosted app may be mid-run, so the lock is only taken the ordinary way. Holding it, no
  * run can be going on: any run with no end is closed, and the record is checked against today's rules.
  */
-export async function recoverAfterRestart(ownDatabase: boolean, self: string | null): Promise<Awaited<ReturnType<typeof repairRecords>> | null> {
+export async function recoverAfterRestart(ownDatabase: boolean, self: string | null): Promise<(Awaited<ReturnType<typeof repairRecords>> & { merged: number }) | null> {
   if (ownDatabase) await q("DELETE FROM settings WHERE key = 'lock:sync'");
   const lock = await claimLock("sync");
   if (!lock) return null;
   try {
     await closeInterrupted();
-    return await repairRecords(self);
+    const fixed = await repairRecords(self);
+    // Names tidied by the repair can show two applications to be one.
+    return { ...fixed, merged: await mergeDuplicates() };
   } finally {
     await releaseLock("sync", lock);
   }
