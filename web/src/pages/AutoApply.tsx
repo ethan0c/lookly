@@ -45,7 +45,7 @@ export function AutoApply({ state }: { state: AppState | null }) {
         <div className="banner warn" style={{ marginBottom: 14 }}>
           <AlertTriangle />
           <div className="grow">
-            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Relay at your checkout in Settings.
+            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout in Settings.
           </div>
           <button className="btn sm" onClick={() => navigate("/settings")}>
             Settings
@@ -123,7 +123,7 @@ function HowItWorks() {
   const steps = [
     { icon: Play, title: "Prepare", text: "jev opens the form in its own Chrome window and fills page one. Nothing is sent." },
     { icon: Eye, title: "Review", text: "Every answer is listed next to what the page shows. Identity and work questions are flagged and must be confirmed." },
-    { icon: PenLine, title: "Correct", text: "Change any answer. Relay writes it through jev, which reads the form back to prove it landed." },
+    { icon: PenLine, title: "Correct", text: "Change any answer. Lookly writes it through jev, which reads the form back to prove it landed." },
     { icon: Send, title: "Send", text: "Only when jev says the form is ready and you have confirmed every flagged answer. It goes on your record." },
   ];
   return (
@@ -136,7 +136,7 @@ function HowItWorks() {
           </div>
         </div>
         <div className="muted" style={{ maxWidth: 560 }}>
-          jev is fast, but it has put wrong answers on real forms. Relay sits between the fill and the Send button so you see each one first.
+          jev is fast, but it has put wrong answers on real forms. Lookly sits between the fill and the Send button so you see each one first.
         </div>
         <div className="grid" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginTop: 22 }}>
           {steps.map((s, i) => (

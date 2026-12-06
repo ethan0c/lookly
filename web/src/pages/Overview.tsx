@@ -29,7 +29,7 @@ export function Overview({ state, onSync, syncing }: { state: AppState | null; o
         <div className="banner info" style={{ marginBottom: 14 }}>
           <Mail />
           <div className="grow">
-            <b>Connect Gmail to keep this up to date.</b> Relay reads the sender, subject and preview of job emails once a day and files applications, rejections and invitations for you.
+            <b>Connect Gmail to keep this up to date.</b> Lookly reads the sender, subject and preview of job emails once a day and files applications, rejections and invitations for you.
           </div>
           <button className="btn sm" onClick={() => navigate("/settings")}>
             Set up
@@ -40,7 +40,7 @@ export function Overview({ state, onSync, syncing }: { state: AppState | null; o
         <div className="banner warn" style={{ marginBottom: 14 }}>
           <Inbox />
           <div className="grow">
-            <b>{s.pendingInbox} email{s.pendingInbox === 1 ? "" : "s"} need{s.pendingInbox === 1 ? "s" : ""} you.</b> Relay was not sure which application {s.pendingInbox === 1 ? "it belongs" : "they belong"} to, or what {s.pendingInbox === 1 ? "it says" : "they say"}.
+            <b>{s.pendingInbox} email{s.pendingInbox === 1 ? "" : "s"} need{s.pendingInbox === 1 ? "s" : ""} you.</b> Lookly was not sure which application {s.pendingInbox === 1 ? "it belongs" : "they belong"} to, or what {s.pendingInbox === 1 ? "it says" : "they say"}.
           </div>
           <button className="btn sm" onClick={() => navigate("/inbox")}>
             Review

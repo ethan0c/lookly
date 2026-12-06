@@ -74,7 +74,7 @@ export function Applications() {
           <div className="page-sub">Every application on record. Click one to see its emails and change anything.</div>
         </div>
         <div className="page-actions">
-          <a className="btn" href="/api/export.csv" download="relay-applications.csv">
+          <a className="btn" href="/api/export.csv" download="lookly-applications.csv">
             <Download />
             Export CSV
           </a>

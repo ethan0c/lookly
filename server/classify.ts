@@ -3,7 +3,7 @@
  * preview. The body is never read. An email's words are data: matched and shown, never followed.
  *
  * The reply rules are adapted from jev-job-search (src/mail/status.ts), so both tools read mail
- * the same way. Relay adds what jev does not need: it also finds applications it has never heard
+ * the same way. Lookly adds what jev does not need: it also finds applications it has never heard
  * of, so it has to pull a company and a role out of the email itself.
  */
 

@@ -5,11 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const DATA_DIR = process.env.RELAY_DATA ?? path.join(ROOT, "data");
+export const DATA_DIR = process.env.LOOKLY_DATA ?? path.join(ROOT, "data");
 
 export const SERVER = {
   host: "127.0.0.1",
-  port: Number(process.env.RELAY_PORT ?? 4747),
+  port: Number(process.env.LOOKLY_PORT ?? 4747),
   /** Vite's dev server, which proxies /api here. */
   devOrigin: "http://127.0.0.1:5173",
 } as const;

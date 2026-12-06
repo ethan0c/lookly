@@ -1,5 +1,5 @@
 /**
- * Relay from a terminal, for a scheduler such as cron or launchd when the app is not open.
+ * Lookly from a terminal, for a scheduler such as cron or launchd when the app is not open.
  *   npm run sync                 read Gmail once
  *   npm run import -- <file>     bring in an .xlsx or .csv tracker
  */

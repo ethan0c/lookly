@@ -93,7 +93,7 @@ export function toDate(v: string): string | null {
   return Number.isNaN(t) ? null : new Date(t).toISOString().slice(0, 10);
 }
 
-/** The tracker's own status words, mapped to Relay's status, furthest stage, and the event that says so. */
+/** The tracker's own status words, mapped to Lookly's status, furthest stage, and the event that says so. */
 export function mapStatus(status: string, stage: string): { status: Status; stage: Stage; event: EventKind | null } {
   const s = status.toLowerCase();
   const st: Stage = /offer/i.test(stage) ? "offer" : /interview/i.test(stage) ? "interview" : /assess/i.test(stage) ? "assessment" : "application";

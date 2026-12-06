@@ -1,5 +1,5 @@
 {
-  "name": "relay",
+  "name": "lookly",
   "version": "0.1.0",
   "description": "Local job tracker: reads your Gmail daily for applications, rejections and invitations, and reviews JEV auto-apply forms before they are sent.",
   "scripts": {

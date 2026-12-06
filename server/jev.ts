@@ -1,8 +1,8 @@
 /**
- * The bridge to jev-job-search. Relay never drives the browser and never writes jev's files: it runs
+ * The bridge to jev-job-search. Lookly never drives the browser and never writes jev's files: it runs
  * jev's own commands (fill, amend, submit, close) and reads what jev leaves in data/runs and
  * data/queue.json. Every guard jev has (read back, ready, never send twice, work authorization from
- * the profile) stays in force; Relay adds a person in front of the Send button.
+ * the profile) stays in force; Lookly adds a person in front of the Send button.
  *
  *   prepare  →  npx jev fill <id>            fill page one in jev's Chrome, send nothing
  *   review   →  read data/runs/<id>.plan.json and .report.json
@@ -214,7 +214,7 @@ let busy: string | null = null;
 export const taskOf = (id: string) => tasks.get(id) ?? null;
 export const activeTask = () => (busy ? (tasks.get(busy) ?? null) : null);
 
-/** jev holds one run at a time (its run lock), so Relay starts one jev command at a time too. */
+/** jev holds one run at a time (its run lock), so Lookly starts one jev command at a time too. */
 function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: number, after?: (t: Task) => unknown): Task {
   if (busy) throw new Error("jev is already working on another step. Wait for it to finish.");
   const st = jevState();
@@ -295,7 +295,7 @@ export function amend(jobId: string, edits: z.infer<typeof Edit>[]): Task {
 
 /**
  * Sends a form through jev's own submit, which refuses unless the form is ready. The application goes
- * on Relay's record only once jev's queue says it was applied: a click is not an application.
+ * on Lookly's record only once jev's queue says it was applied: a click is not an application.
  */
 export function send(jobId: string, confirmed: string[]): Task {
   const job = queue().find((j) => j.id === safeId(jobId));

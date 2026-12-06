@@ -1,5 +1,5 @@
 /**
- * Relay's server: the API, the Gmail sign-in callback, the daily schedule, and in production the
+ * Lookly's server: the API, the Gmail sign-in callback, the daily schedule, and in production the
  * built web app. It listens on 127.0.0.1 only, checks the Host header of every request (a guard
  * against DNS rebinding) and the Origin of every change (a guard against other sites posting here).
  */
@@ -252,7 +252,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/")) {
       const method = req.method ?? "GET";
       if (method !== "GET") {
-        if (!ORIGINS.has(String(req.headers.origin))) return send(res, 403, { error: "Changes are taken only from Relay's own page." });
+        if (!ORIGINS.has(String(req.headers.origin))) return send(res, 403, { error: "Changes are taken only from Lookly's own page." });
         if (!String(req.headers["content-type"] ?? "").includes("application/json")) return send(res, 415, { error: "Send JSON." });
       }
       for (const r of routes) {
@@ -268,7 +268,7 @@ const server = createServer(async (req, res) => {
       return send(res, 404, { error: "No such route." });
     }
     // The built app. Any other path is the app's own route.
-    if (!existsSync(DIST)) return send(res, 200, page("Relay", "The web app is not built. Run <code>npm run build</code>, or use <code>npm run dev</code> and open http://127.0.0.1:5173."), "text/html; charset=utf-8");
+    if (!existsSync(DIST)) return send(res, 200, page("Lookly", "The web app is not built. Run <code>npm run build</code>, or use <code>npm run dev</code> and open http://127.0.0.1:5173."), "text/html; charset=utf-8");
     const file = path.join(DIST, path.normalize(url.pathname).replace(/^(\.\.[/\\])+/, ""));
     const target = file.startsWith(DIST) && existsSync(file) && statSync(file).isFile() ? file : path.join(DIST, "index.html");
     res.writeHead(200, { "content-type": TYPES[path.extname(target)] ?? "application/octet-stream", "x-content-type-options": "nosniff" });
@@ -283,6 +283,6 @@ const server = createServer(async (req, res) => {
 
 open();
 server.listen(PORT, SERVER.host, () => {
-  console.log(`Relay is running at http://127.0.0.1:${PORT}`);
+  console.log(`Lookly is running at http://127.0.0.1:${PORT}`);
   startScheduler((s) => console.log(s));
 });

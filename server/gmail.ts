@@ -1,5 +1,5 @@
 /**
- * Gmail, read-only. Relay asks for gmail.readonly and reads three things of each message: the sender,
+ * Gmail, read-only. Lookly asks for gmail.readonly and reads three things of each message: the sender,
  * the subject and Gmail's own short preview (format=metadata). It never fetches a body.
  *
  * Sign-in is Google's installed-app flow: a Desktop OAuth client you create in Google Cloud, a
@@ -83,7 +83,7 @@ export async function finishAuth(state: string, code: string): Promise<string> {
   const client = loadClient();
   if (!client) throw new Error("The Google OAuth client is missing.");
   const t = await token({ client_id: client.id, client_secret: client.secret, code, code_verifier: p.verifier, grant_type: "authorization_code", redirect_uri: p.redirect });
-  if (!t.refresh_token) throw new Error("Google did not return a refresh token. Remove Relay's access at myaccount.google.com/permissions and connect again.");
+  if (!t.refresh_token) throw new Error("Google did not return a refresh token. Remove Lookly's access at myaccount.google.com/permissions and connect again.");
   const profile = z.object({ emailAddress: z.string() }).parse(await (await fetch(`${GMAIL.api}/profile`, { headers: { authorization: `Bearer ${t.access_token}` } })).json());
   writePrivate(TOKEN_FILE, JSON.stringify({ email: profile.emailAddress, refreshToken: t.refresh_token, connectedAt: new Date().toISOString() }));
   return profile.emailAddress;

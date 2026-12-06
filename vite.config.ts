@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const api = `http://127.0.0.1:${process.env.RELAY_PORT ?? 4747}`;
+const api = `http://127.0.0.1:${process.env.LOOKLY_PORT ?? 4747}`;
 
 export default defineConfig({
   root: "web",

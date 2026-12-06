@@ -27,7 +27,7 @@ function Shell() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("relay-theme", theme);
+    localStorage.setItem("lookly-theme", theme);
   }, [theme]);
 
   const runSync = async () => {
@@ -59,7 +59,7 @@ function Shell() {
         <div className="brand">
           <div className="brand-mark" aria-hidden />
           <div>
-            <div className="brand-name">Relay</div>
+            <div className="brand-name">Lookly</div>
             <div className="brand-sub">Job search, on record</div>
           </div>
         </div>
@@ -90,7 +90,7 @@ function Shell() {
               {theme === "dark" ? <Sun /> : <Moon />}
             </button>
           </div>
-          {s?.gmail && s.settings.autoSync && <div className="faint">Daily at {s.settings.syncTime} while Relay runs</div>}
+          {s?.gmail && s.settings.autoSync && <div className="faint">Daily at {s.settings.syncTime} while Lookly runs</div>}
         </div>
       </aside>
       <main className="main">

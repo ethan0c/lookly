@@ -89,7 +89,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
       <div className="page-head">
         <div>
           <div className="page-title">Settings</div>
-          <div className="page-sub">Everything here stays on this computer, in Relay's data folder.</div>
+          <div className="page-sub">Everything here stays on this computer, in Lookly's data folder.</div>
         </div>
       </div>
 
@@ -100,7 +100,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <Mail size={16} /> Gmail
               </div>
-              <div className="set-desc">Read-only. Relay reads the sender, subject and Gmail's short preview of job emails, never the body, and never sends anything.</div>
+              <div className="set-desc">Read-only. Lookly reads the sender, subject and Gmail's short preview of job emails, never the body, and never sends anything.</div>
             </div>
             <div className="stack">
               {state.gmail ? (
@@ -117,7 +117,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                   <button
                     className="btn"
                     onClick={async () => {
-                      if (!confirm("Disconnect Gmail? Relay's access is revoked at Google.")) return;
+                      if (!confirm("Disconnect Gmail? Lookly's access is revoked at Google.")) return;
                       await api("/api/gmail/disconnect", { method: "POST" });
                       reload();
                     }}
@@ -129,7 +129,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                 <>
                   <ol className="steps">
                     <li>
-                      In Google Cloud Console, create a project, enable the <b>Gmail API</b>, and set the OAuth consent screen to <i>Testing</i> with your address as a test user.
+                      In Google Cloud Console, create a project, enable the <b>Gmail API</b>, and set the OAuth consent screen to <b>In production</b>. In <i>Testing</i>, Google expires access after 7 days and the daily sync stops. Google shows an "unverified app" warning once; continue past it, it is your own app.
                     </li>
                     <li>
                       Create an OAuth client of type <b>Desktop app</b> and download its JSON. (The one you made for jev works too.)
@@ -156,7 +156,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <RefreshCw size={16} /> Daily sync
               </div>
-              <div className="set-desc">Runs once a day while Relay is open, and catches up when you open it after a missed day. Each run starts a day before the last one, so nothing falls through.</div>
+              <div className="set-desc">Runs once a day while Lookly is open, and catches up when you open it after a missed day. Each run starts a day before the last one, so nothing falls through.</div>
             </div>
             <div className="stack">
               <div className="row">
@@ -170,7 +170,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                 <span className="muted">days</span>
               </div>
               <div className="faint" style={{ fontSize: 12.5 }}>
-                Relay closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Relay folder.
+                Lookly closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Lookly folder.
               </div>
               {state.runs.length > 0 && (
                 <table className="t" style={{ marginTop: 6, fontSize: 12.5 }}>
@@ -211,7 +211,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <Fingerprint size={16} /> Pinned answers
               </div>
-              <div className="set-desc">Your own answers to identity questions. On every form, Relay compares jev's choice with these and stops you when they disagree. Leave blank to only flag the question.</div>
+              <div className="set-desc">Your own answers to identity questions. On every form, Lookly compares jev's choice with these and stops you when they disagree. Leave blank to only flag the question.</div>
             </div>
             <div className="stack">
               <div className="form-grid">
@@ -238,7 +238,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <Wand2 size={16} /> jev-job-search
               </div>
-              <div className="set-desc">The checkout Relay drives for auto-apply. Relay runs jev's own commands and reads its files; it never writes them.</div>
+              <div className="set-desc">The checkout Lookly drives for auto-apply. Lookly runs jev's own commands and reads its files; it never writes them.</div>
             </div>
             <div className="stack">
               <div className="row">

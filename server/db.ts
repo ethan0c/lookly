@@ -62,7 +62,7 @@ export type InboxItem = {
 
 let db: DatabaseSync | null = null;
 
-export function open(file = path.join(DATA_DIR, "relay.db")): DatabaseSync {
+export function open(file = path.join(DATA_DIR, "lookly.db")): DatabaseSync {
   if (db) return db;
   if (file !== ":memory:") mkdirSync(path.dirname(file), { recursive: true });
   db = new DatabaseSync(file);

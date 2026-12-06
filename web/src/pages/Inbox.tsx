@@ -18,7 +18,7 @@ export function InboxPage({ onChange }: { onChange: () => void }) {
       <div className="page-head">
         <div>
           <div className="page-title">Inbox</div>
-          <div className="page-sub">Emails the daily sync could not file on its own. Relay never guesses: you decide, once.</div>
+          <div className="page-sub">Emails the daily sync could not file on its own. Lookly never guesses: you decide, once.</div>
         </div>
       </div>
       <div className="card">
@@ -26,7 +26,7 @@ export function InboxPage({ onChange }: { onChange: () => void }) {
           <div className="empty">
             <CheckCheck />
             <h3>All caught up</h3>
-            <div>Every job email Relay read is filed. New ones appear here after the next sync.</div>
+            <div>Every job email Lookly read is filed. New ones appear here after the next sync.</div>
           </div>
         )}
         {data?.map((m) => <MailRow key={m.gmail_id} m={m} all={all} onDone={done} />)}
