@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, EyeOff, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "lucide-react";
 import { api, useData, waitTask, type AppState, type QueueJob, type Review, type ReviewField, type Task } from "../api";
 import { fmtDate, Monogram, navigate, useToast } from "../ui";
+import { domainOf, Scene } from "../art";
 
 type Filter = "prepared" | "queued" | "all";
 const QUEUED = new Set(["queued", "needs_review"]);
@@ -37,7 +38,19 @@ function OnYourMac() {
 }
 
 function AutoApplyLocal({ state }: { state: AppState | null }) {
-  const q = useData<{ state: NonNullable<AppState["jev"]>; jobs: QueueJob[]; active: Task | null }>("/api/jev/queue", 10000);
+  const q = useData<{ state: NonNullable<AppState["jev"]>; jobs: QueueJob[]; active: Task | null; hidden: boolean }>("/api/jev/queue", 10000);
+  const toast = useToast();
+  const hidden = q.data?.hidden ?? true;
+  const switchBrowser = async () => {
+    if (!confirm(hidden ? "Show jev's Chrome window from now on? The hidden browser closes, so forms already filled are prepared again." : "Run jev's Chrome out of sight from now on? Its window closes, so forms already filled are prepared again.")) return;
+    try {
+      await api("/api/jev/browser", { method: "POST", body: { hidden: !hidden } });
+      toast(hidden ? "jev opens its window next time" : "jev runs out of sight from now on");
+      void q.reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
   const [filter, setFilter] = useState<Filter>("prepared");
   const [search, setSearch] = useState("");
   const [sel, setSel] = useState<string | null>(null);
@@ -63,14 +76,32 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
   const job = q.data?.jobs.find((j) => j.id === sel) ?? null;
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <div className="page-title">Auto-apply</div>
-          <div className="page-sub">jev fills the form. You read every answer, fix what is wrong, and press Send. Nothing goes out without you.</div>
+    <>
+    <section className="hero">
+      <Scene variant="apply" height={520} />
+      <div className="hero-inner">
+        <h1 className="hero-title lk-up">
+          Forms filled out of sight.
+          <span className="second">You approve every send.</span>
+        </h1>
+        <p className="hero-sub lk-up" style={{ animationDelay: "0.05s" }}>
+          {hidden ? (
+            <>
+              jev fills forms in a Chrome <span className="mark">you never see</span>. Your screen stays yours, and nothing is sent until you press Send.
+            </>
+          ) : (
+            "jev opens its own Chrome window for each form. Nothing is sent until you press Send."
+          )}
+        </p>
+        <div className="hero-actions lk-up" style={{ animationDelay: "0.1s" }}>
+          <button className="btn-chip" onClick={switchBrowser} disabled={!!q.data?.active} title="Where jev's Chrome runs">
+            {hidden ? "Browser hidden" : "Browser window shown"}
+            <span className="chip-icon">{hidden ? <EyeOff /> : <Eye />}</span>
+          </button>
         </div>
       </div>
-
+    </section>
+    <div className="page">
       {jev && !jev.found && (
         <div className="banner warn" style={{ marginBottom: 14 }}>
           <AlertTriangle />
@@ -121,10 +152,10 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
             {jobs.map((j) => (
               <button key={j.id} className={`job ${sel === j.id ? "on" : ""}`} onClick={() => setSel(j.id)}>
                 <div className="job-top">
-                  <Monogram name={j.company} />
+                  <Monogram name={j.company} domain={domainOf(j.url)} size={30} />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="row" style={{ gap: 6 }}>
-                      <b style={{ fontWeight: 550, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{j.company}</b>
+                      <b style={{ fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{j.company}</b>
                       {j.score !== null && <span className="score">{Math.round(j.score)}</span>}
                     </div>
                     <div className="job-title">{j.title}</div>
@@ -146,12 +177,13 @@ function AutoApplyLocal({ state }: { state: AppState | null }) {
         </div>
       </div>
     </div>
+    </>
   );
 }
 
 function HowItWorks() {
   const steps = [
-    { icon: Play, title: "Prepare", text: "jev opens the form in its own Chrome window and fills page one. Nothing is sent." },
+    { icon: Play, title: "Prepare", text: "jev opens the form in Chrome, out of sight unless you ask for the window, and fills page one. Nothing is sent." },
     { icon: Eye, title: "Review", text: "Every answer is listed next to what the page shows. Identity and work questions are flagged and must be confirmed." },
     { icon: PenLine, title: "Correct", text: "Change any answer. Lookly writes it through jev, which reads the form back to prove it landed." },
     { icon: Send, title: "Send", text: "Only when jev says the form is ready and you have confirmed every flagged answer. It goes on your record." },
@@ -177,7 +209,7 @@ function HowItWorks() {
                 </span>
                 <span className="faint num">0{i + 1}</span>
               </div>
-              <div style={{ fontWeight: 550 }}>{s.title}</div>
+              <div style={{ fontWeight: 500 }}>{s.title}</div>
               <div className="muted" style={{ fontSize: 12.5 }}>
                 {s.text}
               </div>
@@ -234,9 +266,9 @@ function Prepare({ job, busy, onDone }: { job: QueueJob; busy: boolean; onDone: 
   return (
     <div className="card">
       <div className="review-head">
-        <Monogram name={job.company} />
+        <Monogram name={job.company} domain={domainOf(job.url)} size={44} />
         <div style={{ flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: 16 }}>{job.company}</div>
+          <div className="review-co">{job.company}</div>
           <div className="muted">{job.title}</div>
           <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
             <span className="tag">{job.ats}</span>
@@ -268,7 +300,7 @@ function Prepare({ job, busy, onDone }: { job: QueueJob; busy: boolean; onDone: 
             Prepare form
           </button>
           <span className="faint" style={{ fontSize: 12.5 }}>
-            Opens jev's Chrome window and fills page one. Nothing is sent.
+            Fills page one in jev's Chrome. Nothing is sent.
           </span>
         </div>
       </div>
@@ -354,9 +386,9 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
     <>
       <div className="card" style={{ overflow: "hidden" }}>
         <div className="review-head">
-          <Monogram name={review.company} />
+          <Monogram name={review.company} domain={domainOf(review.url)} size={44} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: 16 }}>{review.company}</div>
+            <div className="review-co">{review.company}</div>
             <div className="muted">{review.title}</div>
             <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
               <span className="tag">{review.ats}</span>
@@ -424,7 +456,7 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
       <div className="actionbar">
         <div className="stack" style={{ gap: 4 }}>
           <div className="row" style={{ gap: 10, fontSize: 13 }}>
-            <b style={{ fontWeight: 550 }}>
+            <b style={{ fontWeight: 500 }}>
               {seen}/{must.length} confirmed
             </b>
             <div className="progress">

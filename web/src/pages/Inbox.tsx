@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Check, CheckCheck, ExternalLink, EyeOff } from "lucide-react";
 import { api, useData, type Application, type InboxItem, type Kind } from "../api";
 import { ago, EVENT, Monogram, useToast } from "../ui";
+import { domainOf } from "../art";
 
-const KINDS: Kind[] = ["confirmation", "assessment", "interview", "offer", "rejection", "action"];
+const KINDS: Kind[] = ["confirmation", "action", "recruiter", "assessment", "assessment_reminder", "assessment_done", "interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round", "offer", "offer_accepted", "offer_declined", "offer_expired", "rejection", "closed", "withdrawal"];
 
 export function InboxPage({ onChange }: { onChange: () => void }) {
   const { data, reload } = useData<InboxItem[]>("/api/inbox");
@@ -18,7 +19,7 @@ export function InboxPage({ onChange }: { onChange: () => void }) {
       <div className="page-head">
         <div>
           <div className="page-title">Inbox</div>
-          <div className="page-sub">Emails the daily sync could not file on its own. Lookly never guesses: you decide, once.</div>
+          <div className="page-sub">Emails the sync could not file on its own, and readings it was not sure of. Lookly never guesses: you decide, once.</div>
         </div>
       </div>
       <div className="card">
@@ -61,9 +62,9 @@ function MailRow({ m, all, onDone }: { m: InboxItem; all: Application[]; onDone:
     <div className="mail">
       <div style={{ minWidth: 0 }}>
         <div className="mail-from">
-          <Monogram name={m.sender_name || m.company || m.sender} />
+          <Monogram name={m.company || m.sender_name || m.sender} domain={domainOf(m.sender)} size={36} />
           <span>
-            <b style={{ color: "var(--text)", fontWeight: 550 }}>{m.sender_name || m.sender}</b> · {m.sender}
+            <b style={{ color: "var(--text)", fontWeight: 500 }}>{m.sender_name || m.sender}</b> · {m.sender}
           </span>
           <span className="faint" style={{ marginLeft: "auto" }}>
             {ago(m.received_at)}
@@ -71,8 +72,11 @@ function MailRow({ m, all, onDone }: { m: InboxItem; all: Application[]; onDone:
         </div>
         <div className="mail-subject">{m.subject || "(no subject)"}</div>
         <div className="mail-snippet">{m.snippet}</div>
+        {m.evidence && <div className="mail-snippet">The AI reader's evidence: “{m.evidence}”</div>}
         <div className="mail-why row wrap">
           <span className="tag warn">Not filed: {m.reason}</span>
+          {m.ai === 1 && typeof m.confidence === "number" && <span className="tag">AI reading, {Math.round(m.confidence * 100)}% sure</span>}
+          {m.ai === -1 && <span className="tag bad">The AI reader failed on this one</span>}
           <a className="btn sm ghost" href={`https://mail.google.com/mail/u/0/#all/${m.gmail_id}`} target="_blank" rel="noreferrer noopener">
             Open in Gmail <ExternalLink />
           </a>

@@ -6,6 +6,7 @@
  * several months, on Vercel), it stops, says so, and the next run carries on: emails already read
  * are skipped, and the starting date only moves once a run has read everything.
  */
+import Anthropic from "@anthropic-ai/sdk";
 import { AI, GMAIL, SYNC } from "./config.js";
 import { aiEnabled, extract } from "./ai.js";
 import { decide, noise, reconcile, type Extraction, type Mail } from "./classify.js";
@@ -146,6 +147,9 @@ async function readWithAi(mail: MailClient, m: Mail): Promise<Read> {
     const full = await mail.brief(m.id, true);
     return { m: full, x: await extract(full) };
   } catch (err) {
+    // A rejected key or a missing permission fails every email the same way: stop the run and say so, instead of filing the whole mailbox by the rules.
+    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError)
+      throw new Error("Anthropic rejected ANTHROPIC_API_KEY. Check the key at platform.claude.com, then restart Lookly so it picks up the new value; or remove the variable to sync with the built-in rules.");
     console.error(`AI reader failed on ${m.id}: ${err instanceof Error ? err.message : String(err)}`);
     return { m, failed: true };
   }

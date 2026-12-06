@@ -366,7 +366,8 @@ const wrap = async <T>(fn: () => T | Promise<T>) => {
     throw new HttpError(400, err instanceof Error ? err.message : String(err));
   }
 };
-route("GET", "/api/jev/queue", () => wrap(() => ({ state: jev.jevState(), jobs: jev.queue(), active: jev.activeTask() })));
+route("GET", "/api/jev/queue", () => wrap(() => ({ state: jev.jevState(), jobs: jev.queue(), active: jev.activeTask(), hidden: jev.browserHidden() })));
+route("POST", "/api/jev/browser", ({ body }) => wrap(() => jev.setBrowserHidden(z.object({ hidden: z.boolean() }).parse(body).hidden)));
 route("GET", "/api/jev/review/:id", ({ params }) => wrap(() => jev.review(String(params.id))));
 route("POST", "/api/jev/prepare/:id", ({ params }) => wrap(() => jev.prepare(String(params.id))));
 route("POST", "/api/jev/amend/:id", ({ params, body }) => wrap(() => jev.amend(String(params.id), z.object({ edits: z.array(jev.Edit).min(1).max(200) }).parse(body).edits)));

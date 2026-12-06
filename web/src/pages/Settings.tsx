@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Wand2 } from "lucide-react";
+import { Bot, CalendarRange, Check, CircleAlert, FileUp, Fingerprint, LogOut, Mail, RefreshCw, Sheet, ShieldCheck, Wand2 } from "lucide-react";
 import { api, type AppState } from "../api";
 import { ago, fmtDate, useToast } from "../ui";
 
@@ -20,6 +20,8 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
   const [syncTime, setSyncTime] = useState("08:15");
   const [jevPath, setJevPath] = useState("");
   const [over, setOver] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -27,13 +29,15 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
     setPinned(state.settings.pinned);
     setSyncTime(state.settings.syncTime);
     if (state.jev) setJevPath(state.jev.path);
+    setFrom(state.settings.scanFrom && state.settings.scanFrom !== "all" ? state.settings.scanFrom : "");
+    setTo(state.settings.scanTo ?? "");
   }, [state]);
 
   useEffect(() => {
-    if (new URLSearchParams(location.search).get("gmail") === "connected") {
-      toast("Gmail connected. Run your first sync.");
-      history.replaceState(null, "", "/settings");
-    }
+    const done = new URLSearchParams(location.search);
+    if (done.get("gmail") === "connected") toast("Gmail connected. Run your first sync.");
+    if (done.get("sheets") === "connected") toast("Google Sheets connected. Export from the Applications page.");
+    if (done.size) history.replaceState(null, "", "/settings");
   }, [toast]);
 
   const save = async (body: Record<string, unknown>, msg = "Saved") => {
@@ -46,9 +50,35 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
     }
   };
 
-  const connect = async () => {
+  const ago30 = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+  const RANGES: { label: string; from: string | null }[] = [
+    { label: "Since June 15, 2026", from: null },
+    { label: "Last 30 days", from: ago30(30) },
+    { label: "Last 90 days", from: ago30(90) },
+    { label: "Last 6 months", from: ago30(183) },
+    { label: "Last 12 months", from: ago30(365) },
+    { label: "All time", from: "all" },
+  ];
+  const setRange = (scanFrom: string | null, scanTo: string | null = null) => save({ scanFrom, scanTo }, "Range saved. The next sync reads it from the start.");
+
+  const wipe = async (what: "email" | "all") => {
+    const said = prompt(what === "all" ? "This deletes every application, email record, pay figure and setting, and ends Lookly's access to Gmail and Sheets at Google. It cannot be undone. Type DELETE to go ahead." : "This deletes everything Lookly took from Gmail: the email records, and the applications that came only from email. What you added or imported stays. It cannot be undone. Type DELETE to go ahead.");
+    if (said !== "DELETE") return;
     try {
-      const { url } = await api<{ url: string }>("/api/gmail/connect", { method: "POST" });
+      await api("/api/data/delete", { method: "POST", body: { what, confirm: "DELETE" } });
+      if (what === "all" && state?.mode === "hosted") location.href = "/auth/logout";
+      else {
+        toast("Deleted");
+        reload();
+      }
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
+  const connect = async (what: "gmail" | "sheets" = "gmail") => {
+    try {
+      const { url } = await api<{ url: string }>(`/api/${what}/connect`, { method: "POST" });
       location.href = url;
     } catch (e) {
       toast((e as Error).message, true);
@@ -87,7 +117,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
               <div className="set-title row">
                 <Mail size={16} /> Gmail
               </div>
-              <div className="set-desc">Read-only. Lookly reads the sender, subject and Gmail's short preview of job emails, never the body, and never sends anything.</div>
+              <div className="set-desc">Read-only: Lookly cannot send, change, archive or delete mail. {state.ai.enabled ? "It reads the sender, subject and preview of each search hit, and the text of the ones that look like job mail. The text is read once and not stored." : "It reads the sender, subject and Gmail's short preview of job emails, never the body."}</div>
             </div>
             <div className="stack">
               {state.gmail ? (
@@ -95,7 +125,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                   <div>
                     <div className="row" style={{ gap: 6 }}>
                       <Check size={15} style={{ color: "var(--s-offer)" }} />
-                      <b style={{ fontWeight: 550 }}>{state.gmail.email}</b>
+                      <b style={{ fontWeight: 500 }}>{state.gmail.email}</b>
                     </div>
                     <div className="faint" style={{ fontSize: 12.5 }}>
                       Connected {fmtDate(state.gmail.connectedAt)}
@@ -124,7 +154,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                     </div>
                   ) : (
                     <div className="row">
-                      <button className="btn primary" onClick={connect}>
+                      <button className="btn primary" onClick={() => connect()}>
                         <Mail /> Connect Gmail
                       </button>
                       <span className="faint" style={{ fontSize: 12.5 }}>
@@ -140,7 +170,7 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
           <div className="set-row">
             <div>
               <div className="set-title row">
-                <RefreshCw size={16} /> Daily sync
+                <RefreshCw size={16} /> Automatic sync
               </div>
               <div className="set-desc">
                 {state.mode === "hosted"
@@ -151,17 +181,24 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
             </div>
             <div className="stack">
               <div className="row">
-                <button className={`switch ${s.autoSync ? "on" : ""}`} role="switch" aria-checked={s.autoSync} aria-label="Daily sync" onClick={() => save({ autoSync: !s.autoSync })} />
+                <button className={`switch ${s.autoSync ? "on" : ""}`} role="switch" aria-checked={s.autoSync} aria-label="Automatic sync" onClick={() => save({ autoSync: !s.autoSync })} />
+                <select className="select" style={{ width: 130 }} value={s.syncEvery} onChange={(e) => save({ syncEvery: e.target.value })} aria-label="How often">
+                  <option value="daily">Every day</option>
+                  <option value="weekly">Once a week</option>
+                </select>
                 {state.mode === "hosted" ? (
-                  <span>Sync every day (Vercel Cron, 13:15 UTC; change it in vercel.json)</span>
+                  <span>by Vercel Cron, 13:15 UTC (change the hour in vercel.json)</span>
                 ) : (
                   <>
-                    <span>Sync every day at</span>
+                    <span>at</span>
                     <input type="time" className="input" style={{ width: 120 }} value={syncTime} onChange={(e) => setSyncTime(e.target.value)} onBlur={() => syncTime !== s.syncTime && save({ syncTime })} />
                   </>
                 )}
               </div>
-              <div className="row"><span className="muted">Gmail sync starts June 15, 2026 and reads through the present.</span></div>
+              <div className="row">
+                <button className={`switch ${s.notify ? "on" : ""}`} role="switch" aria-checked={s.notify} aria-label="Show new invitations, rejections and offers" onClick={() => save({ notify: !s.notify })} />
+                <span>Show new assessment and interview invitations, rejections and offers at the top of the Overview</span>
+              </div>
               {state.mode === "local" && (
                 <div className="faint" style={{ fontSize: 12.5 }}>
                   Lookly closed all day? Add <span className="code">npm run sync</span> to cron or launchd in the Lookly folder.
@@ -197,6 +234,106 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
                     ))}
                   </tbody>
                 </table>
+              )}
+            </div>
+          </div>
+
+          <div className="set-row">
+            <div>
+              <div className="set-title row">
+                <CalendarRange size={16} /> Mail to read
+              </div>
+              <div className="set-desc">How far back Lookly searches. Changing it makes the next sync read the new range from its start; emails already read are skipped. Spam and trash are never searched.</div>
+            </div>
+            <div className="stack">
+              <div className="chips">
+                {RANGES.map((r) => (
+                  <button key={r.label} className={`chip ${!s.scanTo && s.scanFrom === r.from ? "on" : ""}`} onClick={() => setRange(r.from)}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <div className="row wrap">
+                <span>Custom: from</span>
+                <input type="date" className="input" style={{ width: 150 }} value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From" />
+                <span>to</span>
+                <input type="date" className="input" style={{ width: 150 }} value={to} onChange={(e) => setTo(e.target.value)} aria-label="To" />
+                <button className="btn" disabled={!from || (!!to && to < from)} onClick={() => setRange(from, to || null)}>
+                  Use this range
+                </button>
+              </div>
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                Now reading {state.range.from ? `from ${fmtDate(state.range.from, { month: "long", day: "numeric", year: "numeric" })}` : "the whole mailbox"} {state.range.to ? `to ${fmtDate(state.range.to, { month: "long", day: "numeric", year: "numeric" })}. A range with an end date does not pick up new mail.` : "to the present."}
+              </div>
+            </div>
+          </div>
+
+          <div className="set-row">
+            <div>
+              <div className="set-title row">
+                <Bot size={16} /> AI reader
+              </div>
+              <div className="set-desc">Claude reads each job email and reports what it says, in a fixed shape. Which application an email belongs to is decided by Lookly's own rules, and anything uncertain waits in the Inbox.</div>
+            </div>
+            <div className="stack">
+              {state.ai.enabled ? (
+                <div className="row" style={{ gap: 6 }}>
+                  <Check size={15} style={{ color: "var(--s-offer)" }} />
+                  <span>
+                    On, using <span className="code">{state.ai.model}</span>. An email's text is sent to Anthropic to be read and is not kept by Lookly.
+                  </span>
+                </div>
+              ) : (
+                <div className="banner info">
+                  <CircleAlert />
+                  <div className="grow">
+                    <b>Off: the built-in rules read the sender, subject and preview only.</b> To turn it on, set <span className="code">ANTHROPIC_API_KEY</span>
+                    {state.mode === "hosted" ? " in the Vercel project's environment variables and redeploy." : " in .env and restart."} It finds more (completed assessments, scheduled interviews, forwarded mail, recruiters) and reads the body of job emails to do it.
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="set-row">
+            <div>
+              <div className="set-title row">
+                <Sheet size={16} /> Google Sheets
+              </div>
+              <div className="set-desc">For exporting the tracker as a native Google Sheet. It can be a different Google account from the mailbox. Lookly can create spreadsheets and open the ones it created, nothing else in your Drive.</div>
+            </div>
+            <div className="stack">
+              {state.sheets ? (
+                <div className="row between">
+                  <div>
+                    <div className="row" style={{ gap: 6 }}>
+                      <Check size={15} style={{ color: "var(--s-offer)" }} />
+                      <b style={{ fontWeight: 500 }}>{state.sheets.email}</b>
+                    </div>
+                    <div className="faint" style={{ fontSize: 12.5 }}>
+                      Connected {fmtDate(state.sheets.connectedAt)}
+                    </div>
+                  </div>
+                  <button
+                    className="btn"
+                    onClick={async () => {
+                      if (!confirm("Disconnect Google Sheets? Lookly's access is revoked at Google. Spreadsheets already made stay in your Drive.")) return;
+                      await api("/api/sheets/disconnect", { method: "POST" });
+                      reload();
+                    }}
+                  >
+                    <LogOut /> Disconnect
+                  </button>
+                </div>
+              ) : (
+                <div className="row">
+                  <button className="btn" disabled={!state.hasClient} onClick={() => connect("sheets")}>
+                    <Sheet /> Connect Google Sheets
+                  </button>
+                  <span className="faint" style={{ fontSize: 12.5 }}>
+                    Without it, export still works as an Excel file.
+                  </span>
+                </div>
               )}
             </div>
           </div>
@@ -252,6 +389,38 @@ export function Settings({ state, reload }: { state: AppState | null; reload: ()
             </div>
           </div>
           ); })()}
+
+          <div className="set-row">
+            <div>
+              <div className="set-title row">
+                <ShieldCheck size={16} /> Privacy and your data
+              </div>
+              <div className="set-desc">
+                Lookly keeps what it extracted about each application and one short quote as evidence. It does not keep email bodies, and for mail that was not about a job it keeps only the sender and the reason. Google tokens are stored encrypted and never reach this page.
+              </div>
+            </div>
+            <div className="stack">
+              <div className="row wrap">
+                <a className="btn" href="/api/data/export.json" download="lookly-data.json">
+                  Download everything (JSON)
+                </a>
+                <button className="btn" onClick={() => save({ autoSync: false }, "Automatic sync stopped")} disabled={!s.autoSync}>
+                  Stop synchronization
+                </button>
+              </div>
+              <div className="row wrap">
+                <button className="btn ghost danger" onClick={() => wipe("email")}>
+                  Delete email-derived data
+                </button>
+                <button className="btn ghost danger" onClick={() => wipe("all")}>
+                  Delete everything and disconnect
+                </button>
+              </div>
+              <div className="faint" style={{ fontSize: 12.5 }}>
+                Disconnecting Gmail above revokes Lookly's access at Google; no further mail is read until you connect again.
+              </div>
+            </div>
+          </div>
 
           <div className="set-row">
             <div>

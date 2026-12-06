@@ -15,16 +15,19 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DATA_DIR, JEV } from "./config.js";
-import { getSetting, one } from "./db.js";
+import { getSetting, one, setSetting } from "./db.js";
 import { addEvent, createApplication } from "./tracker.js";
 import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.js";
 
 /** Read once per request from the settings, then used synchronously. */
 let root = JEV.defaultPath as string;
+let hidden = true;
 export async function loadJevPath(): Promise<string> {
   root = await getSetting("jevPath", JEV.defaultPath as string);
+  hidden = await getSetting("jevHidden", true);
   return root;
 }
+export const browserHidden = () => hidden;
 const runs = () => path.join(root, "data", "runs");
 
 export function jevState() {
@@ -208,6 +211,72 @@ export async function review(jobId: string): Promise<Review> {
   return { jobId, company: r.company, title: r.title, ats: r.ats, url: r.url, ready: r.ready, state: r.state, reason: r.resolution?.reason || r.reason, page: r.page, hasNext: r.hasNext, takeHome: r.takeHome, fields, mustConfirm };
 }
 
+/* ── jev's Chrome, out of sight ─────────────────────────────────── */
+
+// jev drives whatever Chrome answers on its DevTools port and starts a visible window only when
+// nothing does. Lookly starts that Chrome first, headless, with jev's own profile, so forms are
+// filled without a window taking over the screen. Same port and profile as jev's BROWSER config.
+const CDP_PORT = 9333;
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function cdpVersion(): Promise<{ webSocketDebuggerUrl: string } | null> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(1500) });
+    return res.ok ? ((await res.json()) as { webSocketDebuggerUrl: string }) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureHiddenBrowser(): Promise<void> {
+  if (!hidden || !existsSync(CHROME) || (await cdpVersion())) return;
+  const profile = path.join(runs(), "chrome-profile");
+  mkdirSync(profile, { recursive: true });
+  const child = spawn(
+    CHROME,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${CDP_PORT}`,
+      "--remote-debugging-address=127.0.0.1",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-background-timer-throttling",
+      "--disable-renderer-backgrounding",
+      "--window-size=1280,1000",
+      "about:blank",
+    ],
+    { detached: true, stdio: "ignore" },
+  );
+  child.unref();
+  for (let i = 0; i < 60 && !(await cdpVersion()); i++) await sleep(250);
+}
+
+/** Closes jev's Chrome, hidden or not. Forms filled in it have to be prepared again. */
+async function closeBrowser(): Promise<void> {
+  const v = await cdpVersion();
+  if (!v) return;
+  await new Promise<void>((resolve) => {
+    const ws = new WebSocket(v.webSocketDebuggerUrl);
+    const done = () => (clearTimeout(timer), resolve());
+    const timer = setTimeout(done, 2000);
+    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+    ws.onclose = done;
+    ws.onerror = done;
+  });
+  for (let i = 0; i < 20 && (await cdpVersion()); i++) await sleep(150);
+}
+
+/** Hidden: Lookly starts jev's Chrome headless. Shown: jev opens its own window, as it always has. */
+export async function setBrowserHidden(on: boolean): Promise<{ hidden: boolean }> {
+  if (busy) throw new Error("jev is working on a step. Switch when it is done.");
+  await setSetting("jevHidden", on);
+  hidden = on;
+  await closeBrowser();
+  return { hidden };
+}
+
 /* ── running jev ────────────────────────────────────────────────── */
 
 export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
@@ -231,7 +300,14 @@ function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: nu
     tasks.delete(t.id);
     throw new Error(`jev's dependencies are not installed. Run npm install in ${st.path}.`);
   }
-  const child = spawn(tsx, ["src/cli.ts", ...args], { cwd: st.path, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  void (step === "close" ? Promise.resolve() : ensureHiddenBrowser())
+    .catch((err: unknown) => void (t.output += `Could not start the hidden browser: ${err instanceof Error ? err.message : String(err)}\n`))
+    .then(() => start(t, tsx, st.path, args, timeoutMs, after));
+  return t;
+}
+
+function start(t: Task, tsx: string, cwd: string, args: string[], timeoutMs: number, after?: (t: Task) => unknown) {
+  const child = spawn(tsx, ["src/cli.ts", ...args], { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
   const take = (b: Buffer) => {
     t.output = (t.output + b.toString()).slice(-40_000);
@@ -256,7 +332,6 @@ function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: nu
     t.output += `\n${err.message}`;
     busy = null;
   });
-  return t;
 }
 
 const safeId = (id: string) => {

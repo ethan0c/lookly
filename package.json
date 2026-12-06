@@ -1,7 +1,7 @@
 {
   "name": "lookly",
   "version": "0.1.0",
-  "description": "Local job tracker: reads your Gmail daily for applications, rejections and invitations, and reviews JEV auto-apply forms before they are sent.",
+  "description": "Job application tracker that rebuilds your recruitment history from Gmail: applications, assessments, interviews, rejections and offers, with analytics, pay data and spreadsheet export. Also reviews JEV auto-apply forms before they are sent.",
   "scripts": {
     "dev": "node --run dev:server & vite",
     "dev:server": "tsx watch --clear-screen=false server/index.ts",
@@ -10,13 +10,14 @@
     "sync": "tsx server/cli.ts sync",
     "import": "tsx server/cli.ts import",
     "typecheck": "tsc --noEmit",
-    "test": "LOOKLY_SECRET=test-secret-that-is-long-enough tsx --test server/*.test.ts"
+    "test": "LOOKLY_SECRET=test-secret-that-is-long-enough LOOKLY_AI=off tsx --test server/*.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
     "@electric-sql/pglite": "^0.6.1",
-    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/figtree": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@fontsource-variable/newsreader": "^5.3.1",
     "@neondatabase/serverless": "^1.2.2",
     "fflate": "^0.8.3",
     "lucide-react": "^1.88.0",

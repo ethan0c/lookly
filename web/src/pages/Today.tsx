@@ -1,0 +1,335 @@
+import { useCallback, useMemo, useState } from "react";
+import { ArrowRight, Check, RefreshCw } from "lucide-react";
+import type { Application } from "../api";
+import { CoLogo, domainOf, Gem, gemOfStage, Scene, useCountUp, type GemKind } from "../art";
+import { ago, fmtDate, navigate, STAGES, STAGE_LABEL, useToast } from "../ui";
+
+const DAY = 86_400_000;
+/** When an assessment invite gives no date, it is treated as due a week after it arrived. */
+const OA_DAYS = 7;
+const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+const word = (n: number) => WORDS[n] ?? String(n);
+const parse = (d: string) => new Date(d.length === 10 ? `${d}T12:00:00` : d);
+const hasTime = (d: string | null | undefined) => !!d && d.length > 10 && !/T00:00(:00)?(\.000)?Z?$/.test(d);
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+const CLOSED = new Set(["rejected", "closed", "withdrawn", "offer_declined", "offer_expired"]);
+
+type Todo = { key: string; app: Application; gem: GemKind; title: string; due: Date | null; chip: string; tone: "soon" | "late" | "" };
+
+function when(due: Date): { chip: string; tone: Todo["tone"] } {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const days = Math.floor((due.getTime() - today.getTime()) / DAY);
+  if (days < 0) return { chip: "Overdue", tone: "late" };
+  if (days === 0) return { chip: "Today", tone: "soon" };
+  if (days === 1) return { chip: "Tomorrow", tone: "soon" };
+  if (days < 7) return { chip: due.toLocaleDateString(undefined, { weekday: "long" }), tone: "" };
+  return { chip: fmtDate(due.toISOString()), tone: "" };
+}
+
+/** What needs you: assessments to take, interviews to book or prepare, recruiters to answer, offers to decide. */
+function todosOf(apps: Application[], done: Set<string>): Todo[] {
+  const now = Date.now();
+  const out: Todo[] = [];
+  for (const a of apps) {
+    const key = `${a.id}:${a.status}`;
+    if (done.has(key)) continue;
+    const base = { key, app: a };
+    if (a.status === "assessment") {
+      const at = a.assessment_at ? parse(a.assessment_at) : null;
+      const due = at ? (at.getTime() > now ? at : new Date(at.getTime() + OA_DAYS * DAY)) : null;
+      const late = due && due.getTime() < now;
+      out.push({ ...base, gem: "assessment", title: "Take the online assessment", due, ...(due && !late ? when(due) : { chip: a.assessment_at ? `Invited ${ago(a.assessment_at)}` : "No date given", tone: late ? "late" : "" }) });
+    } else if (a.status === "interview" || a.status === "interview_scheduled" || a.status === "final_round") {
+      const at = a.interview_at ? parse(a.interview_at) : null;
+      const upcoming = at && at.getTime() > now - DAY / 2 ? at : null;
+      const title = a.status === "final_round" ? "Prepare for the final round" : upcoming ? "Prepare for the interview" : "Book the interview";
+      out.push({ ...base, gem: "interview", title, due: upcoming, ...(upcoming ? when(upcoming) : { chip: a.interview_at ? `Invited ${ago(a.interview_at)}` : "", tone: "" }) });
+    } else if (a.status === "recruiter" || a.status === "action") {
+      out.push({ ...base, gem: "reply", title: a.status === "recruiter" ? "Reply to the recruiter" : "Do what they asked", due: null, chip: `Wrote ${ago(a.last_event ?? a.updated_at)}`, tone: "" });
+    } else if (a.status === "offer") {
+      out.push({ ...base, gem: "offer", title: "Decide on the offer", due: null, chip: a.offer_comp ?? "", tone: "soon" });
+    }
+  }
+  return out.sort((x, y) => (x.due && y.due ? x.due.getTime() - y.due.getTime() : x.due ? -1 : y.due ? 1 : (y.app.last_event ?? "").localeCompare(x.app.last_event ?? "")));
+}
+
+function useDone() {
+  const [done, setDone] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem("lookly-done") ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const mark = useCallback(
+    (key: string, on: boolean) =>
+      setDone((d) => {
+        const next = new Set(d);
+        if (on) next.add(key);
+        else next.delete(key);
+        localStorage.setItem("lookly-done", JSON.stringify([...next].slice(-500)));
+        return next;
+      }),
+    [],
+  );
+  return { done, mark };
+}
+
+/** Everything the Today page shows above the insights, worked out from the application list. */
+export function useToday(apps: Application[] | null) {
+  const { done, mark } = useDone();
+  return useMemo(() => {
+    const list = apps ?? [];
+    const now = Date.now();
+    const todos = todosOf(list, done);
+    const upcoming = list
+      .filter((a) => a.interview_at && !CLOSED.has(a.status) && parse(a.interview_at).getTime() > now - 2 * 3_600_000)
+      .sort((x, y) => parse(x.interview_at!).getTime() - parse(y.interview_at!).getTime());
+    const weekEnd = now + 7 * DAY;
+    const interviewsThisWeek = upcoming.filter((a) => parse(a.interview_at!).getTime() < weekEnd).length;
+    const sentThisWeek = list.filter((a) => a.applied_at && parse(a.applied_at).getTime() > now - 7 * DAY).length;
+    const offers = list.filter((a) => a.status === "offer" || a.status === "offer_accepted").length;
+    const reached = STAGES.map((s, i) => ({ stage: s, n: list.filter((a) => STAGES.indexOf(a.stage) >= i).length }));
+    return { loaded: !!apps, total: list.length, todos, next: upcoming[0] ?? null, interviewsThisWeek, sentThisWeek, offers, reached, mark };
+  }, [apps, done, mark]);
+}
+export type TodayData = ReturnType<typeof useToday>;
+
+/* ── the hero ──────────────────────────────────────────────── */
+
+export function TodayHero({ t, onSync, syncing, canSync }: { t: TodayData; onSync: () => void; syncing: boolean; canSync: boolean }) {
+  const n = t.todos.length;
+  const count = (g: GemKind, one: string, many: string) => {
+    const k = t.todos.filter((x) => x.gem === g).length;
+    return k ? `${word(k).toLowerCase()} ${k === 1 ? one : many}` : null;
+  };
+  const parts = [count("assessment", "assessment", "assessments"), count("interview", "interview", "interviews"), count("reply", "reply", "replies"), count("offer", "offer", "offers")].filter((x): x is string => !!x);
+  const line = t.interviewsThisWeek ? `${word(t.interviewsThisWeek)} interview${t.interviewsThisWeek === 1 ? "" : "s"} this week.` : t.offers ? `${word(t.offers)} offer${t.offers === 1 ? "" : "s"} on the table.` : "Nothing booked this week.";
+  return (
+    <section className="hero">
+      <Scene variant="today" height={560} />
+      <div className="hero-inner">
+        <h1 className="hero-title lk-up">
+          {!t.loaded ? "Looking…" : n ? `${word(n)} thing${n === 1 ? "" : "s"} to do.` : "All clear today."}
+          <span className="second">{t.loaded ? line : " "}</span>
+        </h1>
+        {parts.length > 0 && (
+          <p className="hero-sub lk-up" style={{ animationDelay: "0.05s" }}>
+            Waiting on you:{" "}
+            {parts.map((p, i) => (
+              <span key={p}>
+                {i > 0 && (i === parts.length - 1 ? " and " : ", ")}
+                <span className="mark">{p}</span>
+              </span>
+            ))}
+            .
+          </p>
+        )}
+        <div className="hero-actions lk-up" style={{ animationDelay: "0.1s" }}>
+          <button className="btn-chip" onClick={onSync} disabled={syncing || !canSync}>
+            {syncing ? "Reading Gmail" : "Sync Gmail"}
+            <span className="chip-icon">{syncing ? <RefreshCw className="spin" /> : <ArrowRight />}</span>
+          </button>
+          <button className="link-arrow" onClick={() => navigate("/applications?new=1")}>
+            Add an application <ArrowRight />
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ── at a glance ───────────────────────────────────────────── */
+
+export function Glance({ t }: { t: TodayData }) {
+  return (
+    <>
+      <div className="glance">
+        <NextInterview app={t.next} />
+        <Stat label="Sent" value={t.loaded ? t.total : undefined} gem="applied" foot={`${t.sentThisWeek} this week`} to="/applications" delay={0.06} />
+        <Stat label="Offers" value={t.loaded ? t.offers : undefined} gem="offer" foot={t.offers ? "Open the offer" : "None yet"} to="/applications?reached=offer" delay={0.12} />
+      </div>
+      <div className="today-grid">
+        <TodoList t={t} />
+        <div className="stack" style={{ gap: 16 }}>
+          <Week t={t} />
+          <Reached t={t} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function NextInterview({ app }: { app: Application | null }) {
+  const open = () => navigate(app ? `/applications?open=${app.id}` : "/applications?reached=interview");
+  if (!app)
+    return (
+      <button className="next-card lk-up lk-lift" onClick={open}>
+        <Gem kind="interview" size={44} />
+        <div className="grow">
+          <div className="next-label">Next interview</div>
+          <div className="next-co">None booked</div>
+          <div className="next-sub">When an invite gives a date, it shows here.</div>
+        </div>
+      </button>
+    );
+  const at = parse(app.interview_at!);
+  return (
+    <button className="next-card lk-up lk-lift" onClick={open}>
+      <CoLogo name={app.company} domain={domainOf(app.recruiter_email, app.url)} size={48} />
+      <div className="grow">
+        <div className="next-label">Next interview</div>
+        <div className="next-co">{app.company}</div>
+        <div className="next-sub">{app.role}</div>
+      </div>
+      <div className="next-when">
+        <div className="next-time">{hasTime(app.interview_at) ? at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString(undefined, { day: "numeric" })}</div>
+        <div className="next-day">{hasTime(app.interview_at) ? when(at).chip : at.toLocaleDateString(undefined, { weekday: "long", month: "short" })}</div>
+      </div>
+    </button>
+  );
+}
+
+function Stat({ label, value, gem, foot, to, delay }: { label: string; value: number | undefined; gem: GemKind; foot: string; to: string; delay: number }) {
+  const shown = useCountUp(value);
+  return (
+    <button className="card stat lk-up lk-lift" style={{ animationDelay: `${delay}s` }} onClick={() => navigate(to)}>
+      <div className="row between" style={{ alignItems: "flex-start" }}>
+        <span className="stat-n num">{shown ?? "–"}</span>
+        <Gem kind={gem} size={36} />
+      </div>
+      <div className="row between">
+        <span className="muted">{label}</span>
+        <span className="stat-foot">{foot}</span>
+      </div>
+    </button>
+  );
+}
+
+function TodoList({ t }: { t: TodayData }) {
+  const toast = useToast();
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const by = (g: GemKind) => t.todos.filter((x) => x.gem === g).length;
+  const tick = (key: string) => {
+    setLeaving(key);
+    setTimeout(() => {
+      t.mark(key, true);
+      setLeaving(null);
+      toast("Done. It comes back if the application moves on.");
+    }, 280);
+  };
+  return (
+    <div className="card lk-up" style={{ animationDelay: "0.1s" }}>
+      <div className="card-head">
+        <div className="card-title">To do</div>
+        <div className="row" style={{ gap: 6 }}>
+          {(["assessment", "interview", "reply", "offer"] as const).map((g) =>
+            by(g) ? (
+              <span key={g} className="todo-count" title={{ assessment: "Assessments", interview: "Interviews", reply: "Replies", offer: "Offers" }[g]}>
+                <Gem kind={g} size={16} />
+                {by(g)}
+              </span>
+            ) : null,
+          )}
+        </div>
+      </div>
+      <div className="todo-list">
+        {t.loaded && !t.todos.length && (
+          <div className="empty" style={{ padding: "36px 20px" }}>
+            <h3>Nothing waiting on you</h3>
+            <div>Assessments, interviews, recruiter emails and offers show up here.</div>
+          </div>
+        )}
+        {t.todos.slice(0, 9).map((x) => (
+          <div key={x.key} className={`todo ${leaving === x.key ? "lk-out" : ""}`}>
+            <button className="todo-check" aria-label={`Mark done: ${x.title}, ${x.app.company}`} title="Mark done" onClick={() => tick(x.key)}>
+              <Check />
+            </button>
+            <button className="todo-main" onClick={() => navigate(`/applications?open=${x.app.id}`)}>
+              <span className="todo-logo">
+                <CoLogo name={x.app.company} domain={domainOf(x.app.recruiter_email, x.app.url)} size={36} />
+                <span className="todo-gem">
+                  <Gem kind={x.gem} size={16} />
+                </span>
+              </span>
+              <span className="todo-text">
+                <span className="todo-title">{x.title}</span>
+                <span className="todo-sub">
+                  {x.app.company} · {x.app.role}
+                </span>
+              </span>
+              {x.chip && <span className={`due ${x.tone}`}>{x.chip}</span>}
+              <ArrowRight className="todo-arrow" />
+            </button>
+          </div>
+        ))}
+        {t.todos.length > 9 && (
+          <button className="btn ghost sm" style={{ margin: "4px 0 0 52px" }} onClick={() => navigate("/applications?status=active")}>
+            {t.todos.length - 9} more in Applications <ArrowRight />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Week({ t }: { t: TodayData }) {
+  const days = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const by = new Map<string, { gem: GemKind; text: string }[]>();
+    for (const x of t.todos) {
+      if (!x.due) continue;
+      const k = dayKey(x.due);
+      by.set(k, [...(by.get(k) ?? []), { gem: x.gem, text: `${x.app.company}: ${x.title.toLowerCase()}` }]);
+    }
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(start.getTime() + i * DAY);
+      return { d, items: by.get(dayKey(d)) ?? [] };
+    });
+  }, [t.todos]);
+  return (
+    <div className="card soft lk-up" style={{ animationDelay: "0.14s" }}>
+      <div className="card-head">
+        <div className="card-title">This week</div>
+      </div>
+      <div className="card-body week">
+        {days.map(({ d, items }, i) => (
+          <div key={i} className={`week-day ${i === 0 ? "now" : ""}`} title={items.map((x) => x.text).join("\n") || "Nothing due"}>
+            <span className="week-name">{d.toLocaleDateString(undefined, { weekday: "short" })}</span>
+            <span className="week-date num">{d.getDate()}</span>
+            <span className="week-gems">
+              {items.slice(0, 3).map((x, j) => (
+                <Gem key={j} kind={x.gem} size={14} />
+              ))}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Reached({ t }: { t: TodayData }) {
+  const max = Math.max(1, t.reached[0]?.n ?? 1);
+  return (
+    <div className="card soft lk-up" style={{ animationDelay: "0.18s" }}>
+      <div className="card-head">
+        <div className="card-title">How far they got</div>
+      </div>
+      <div className="card-body reach">
+        {t.reached.map((r) => (
+          <button key={r.stage} className="reach-row" onClick={() => navigate(`/applications?reached=${r.stage}`)}>
+            <Gem kind={gemOfStage(r.stage)} size={22} />
+            <span className="reach-label">{STAGE_LABEL[r.stage]}</span>
+            <span className="reach-bar">
+              <span style={{ width: `${(r.n / max) * 100}%` }} />
+            </span>
+            <span className="reach-n num">{r.n}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

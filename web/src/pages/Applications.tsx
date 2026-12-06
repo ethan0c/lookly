@@ -1,9 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Briefcase, Download, ExternalLink, Lock, Mail, Plus, Search, Star, Trash2, Unlock, Wand2, X } from "lucide-react";
-import { api, useData, type Application, type Event, type Stage, type Status } from "../api";
-import { ago, EVENT, fmtDate, Monogram, Pill, StageTrack, STAGES, STAGE_LABEL, STATUS, STATUS_ORDER, useLocation, useToast } from "../ui";
+import { Briefcase, Download, ExternalLink, GitMerge, Lock, Mail, Plus, Search, Sheet, Star, Trash2, Unlock, Wand2, X } from "lucide-react";
+import { api, exportBook, useData, type Application, type Employment, type Event, type Stage, type Status } from "../api";
+import { ago, EVENT, fmtDate, fmtPay, Monogram, OPEN, Pill, StageTrack, STAGES, STAGE_LABEL, STATUS, STATUS_ORDER, TYPE_LABEL, useLocation, useToast } from "../ui";
+import { domainOf, Gem, gemOfStage, gemOfStatus } from "../art";
 
-type SortKey = "company" | "applied_at" | "updated" | "status";
+/** Each way to order the table: the value compared, and whether larger comes first. Rows without the value go last. */
+const SORTS: Record<string, { label: string; of: (a: Application) => string | number | null; desc?: boolean }> = {
+  company: { label: "Company, A to Z", of: (a) => a.company.toLowerCase() },
+  pay: { label: "Highest historical pay", of: (a) => (a.pay ? (a.pay.unit === "hour" ? a.pay.amount * 2080 : a.pay.amount) : null), desc: true },
+  recent: { label: "Most recent application", of: (a) => a.applied_at, desc: true },
+  oldest: { label: "Oldest application", of: (a) => a.applied_at },
+  stage: { label: "Furthest stage", of: (a) => STAGES.indexOf(a.stage), desc: true },
+  rejection: { label: "Most recent rejection", of: (a) => a.rejection_at ?? null, desc: true },
+  upcoming: { label: "Upcoming interview", of: (a) => (a.interview_at && a.interview_at.slice(0, 10) >= new Date().toISOString().slice(0, 10) ? a.interview_at : null) },
+  outstanding: { label: "Longest outstanding", of: (a) => (OPEN.includes(a.status) ? a.applied_at : null) },
+  updated: { label: "Last updated", of: (a) => a.last_event ?? a.updated_at ?? a.applied_at, desc: true },
+};
+const EMPLOYMENT: Employment[] = ["internship", "full_time", "contract", "part_time", "other"];
 
 const SOURCE: Record<Application["source"], { label: string; icon: typeof Mail }> = {
   email: { label: "Gmail", icon: Mail },
@@ -18,7 +31,13 @@ export function Applications() {
   const { data, reload } = useData<Application[]>("/api/applications");
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<Status | "all" | "active">((params.get("status") as Status) ?? "all");
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "updated", dir: -1 });
+  const [sort, setSort] = useState("company");
+  const [type, setType] = useState("");
+  const [cycle, setCycle] = useState("");
+  const [reached, setReached] = useState<Stage | "">(STAGES.includes(params.get("reached") as Stage) ? (params.get("reached") as Stage) : "");
+  const [paid, setPaid] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
   const [open, setOpen] = useState<number | "new" | null>(params.get("new") ? "new" : params.get("open") ? Number(params.get("open")) : null);
 
   useEffect(() => {
@@ -36,7 +55,8 @@ export function Applications() {
     const c: Record<string, number> = { all: data?.length ?? 0, active: 0 };
     for (const a of data ?? []) {
       c[a.status] = (c[a.status] ?? 0) + 1;
-      if (["applied", "action", "assessment", "interview"].includes(a.status)) c.active = (c.active ?? 0) + 1;
+      if (OPEN.includes(a.status)) c.active = (c.active ?? 0) + 1;
+      for (const s of STAGES.slice(1, STAGES.indexOf(a.stage) + 1)) c[`reached:${s}`] = (c[`reached:${s}`] ?? 0) + 1;
     }
     return c;
   }, [data]);
@@ -44,22 +64,36 @@ export function Applications() {
   const rows = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     const list = (data ?? []).filter((a) => {
-      if (status === "active" ? !["applied", "action", "assessment", "interview"].includes(a.status) : status !== "all" && a.status !== status) return false;
-      const hay = `${a.company} ${a.role} ${a.job_id ?? ""} ${a.notes ?? ""}`.toLowerCase();
+      if (status === "active" ? !OPEN.includes(a.status) : status !== "all" && a.status !== status) return false;
+      if (type && (a.kind ?? "unknown") !== type) return false;
+      if (cycle && a.cycle !== cycle) return false;
+      if (reached && STAGES.indexOf(a.stage) < STAGES.indexOf(reached)) return false;
+      if (paid && !a.pay) return false;
+      const hay = `${a.company} ${a.role} ${a.job_id ?? ""} ${a.location ?? ""} ${a.recruiter_name ?? ""} ${a.notes ?? ""}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-    const val = (a: Application) => (sort.key === "company" ? a.company.toLowerCase() : sort.key === "applied_at" ? (a.applied_at ?? "") : sort.key === "status" ? String(STATUS_ORDER.indexOf(a.status)) : (a.last_event ?? a.updated_at ?? a.applied_at ?? ""));
-    return list.sort((a, b) => (b.starred - a.starred) || (val(a) < val(b) ? -sort.dir : val(a) > val(b) ? sort.dir : 0));
-  }, [data, q, status, sort]);
+    const by = SORTS[sort] ?? SORTS.company!;
+    return list.sort((a, b) => {
+      const [x, y] = [by.of(a), by.of(b)];
+      if (x === null || y === null) return x === y ? a.company.localeCompare(b.company) : x === null ? 1 : -1;
+      return (x < y ? -1 : x > y ? 1 : 0) * (by.desc ? -1 : 1) || a.company.localeCompare(b.company);
+    });
+  }, [data, q, status, sort, type, cycle, reached, paid]);
 
-  const th = (key: SortKey, label: string) => (
-    <th className="sortable" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "company" ? 1 : -1 }))} aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
-      <span className="row" style={{ gap: 4 }}>
-        {label}
-        {sort.key === key && (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
-      </span>
-    </th>
-  );
+  const cycles = useMemo(() => [...new Set((data ?? []).map((a) => a.cycle).filter((c): c is string => !!c))].sort().reverse(), [data]);
+  const narrowed = !!data && rows.length !== data.length;
+  const day = (d: string | null | undefined) => (d ? fmtDate(d) : <span className="faint">—</span>);
+
+  const exportAs = async (format: "xlsx" | "sheets") => {
+    setBusy(true);
+    try {
+      toast(await exportBook(format, narrowed ? rows.map((a) => a.id) : undefined));
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const close = () => {
     setOpen(null);
@@ -70,13 +104,22 @@ export function Applications() {
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="page-title">Applications</div>
-          <div className="page-sub">Every application on record. Click one to see its emails and change anything.</div>
+          <h1 className="page-title">
+            Applications <span className="count num">{data ? rows.length : ""}</span>
+          </h1>
+          <div className="page-sub">Filter by how far each one got, sort by pay. Click one to see its emails and change anything.</div>
         </div>
         <div className="page-actions">
-          <a className="btn" href="/api/export.csv" download="lookly-applications.csv">
+          <button className="btn" disabled={busy} onClick={() => exportAs("xlsx")} title={narrowed ? `Exports the ${rows.length} applications shown` : "Exports every application"}>
             <Download />
-            Export CSV
+            Excel{narrowed ? ` (${rows.length})` : ""}
+          </button>
+          <button className="btn" disabled={busy} onClick={() => exportAs("sheets")} title="Creates a spreadsheet in the Google Drive connected in Settings">
+            <Sheet />
+            Google Sheets{narrowed ? ` (${rows.length})` : ""}
+          </button>
+          <a className="btn ghost" href="/api/export.csv" download="lookly-applications.csv">
+            CSV
           </a>
           <button className="btn primary" onClick={() => setOpen("new")}>
             <Plus />
@@ -85,21 +128,66 @@ export function Applications() {
         </div>
       </div>
 
-      <div className="row between wrap" style={{ marginBottom: 12, gap: 12 }}>
+      <div className="reach-filter">
+        <span className="faint">Reached</span>
         <div className="chips">
-          {(["all", "active", ...STATUS_ORDER] as const).map((s) =>
-            s === "all" || s === "active" || counts[s] ? (
-              <button key={s} className={`chip ${status === s ? "on" : ""}`} onClick={() => setStatus(s)}>
-                {s !== "all" && s !== "active" && <i style={{ width: 7, height: 7, borderRadius: 99, background: STATUS[s].color }} />}
-                {s === "all" ? "All" : s === "active" ? "In motion" : STATUS[s].label}
-                <span className="num">{counts[s] ?? 0}</span>
-              </button>
-            ) : null,
-          )}
+          <button className={`chip ${reached === "" ? "on" : ""}`} onClick={() => setReached("")}>
+            Any stage <span className="num">{counts.all ?? 0}</span>
+          </button>
+          {STAGES.slice(1).map((st) => (
+            <button key={st} className={`chip ${reached === st ? "on" : ""}`} onClick={() => setReached(reached === st ? "" : st)}>
+              <Gem kind={gemOfStage(st)} size={18} />
+              {STAGE_LABEL[st]}
+              <span className="num">{counts[`reached:${st}`] ?? 0}</span>
+            </button>
+          ))}
         </div>
-        <div className="search">
-          <Search />
-          <input id="app-search" className="input" placeholder="Search company, role, job id…   /" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+
+      <div className="row between wrap" style={{ marginBottom: 14, gap: 12 }}>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <select className="select" style={{ width: 200 }} value={status} onChange={(e) => setStatus(e.target.value as Status | "all" | "active")} aria-label="Status">
+            <option value="all">Every status ({counts.all ?? 0})</option>
+            <option value="active">In motion ({counts.active ?? 0})</option>
+            {STATUS_ORDER.filter((st) => counts[st]).map((st) => (
+              <option key={st} value={st}>
+                {STATUS[st].label} ({counts[st]})
+              </option>
+            ))}
+          </select>
+          <label className="row" style={{ gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+            <button type="button" className={`switch ${paid ? "on" : ""}`} role="switch" aria-checked={paid} aria-label="Only applications with pay on file" onClick={() => setPaid(!paid)} />
+            Pay on file
+          </label>
+        </div>
+        <div className="row wrap" style={{ gap: 8 }}>
+          <select className="select" style={{ width: 140 }} value={type} onChange={(e) => setType(e.target.value)} aria-label="Employment type">
+            <option value="">Every type</option>
+            {[...EMPLOYMENT, "unknown" as const].map((t) => (
+              <option key={t} value={t}>
+                {TYPE_LABEL[t]}
+              </option>
+            ))}
+          </select>
+          {cycles.length > 1 && (
+            <select className="select" style={{ width: 130 }} value={cycle} onChange={(e) => setCycle(e.target.value)} aria-label="Recruiting cycle">
+              <option value="">Every cycle</option>
+              {cycles.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          )}
+          <select className="select" style={{ width: 210 }} value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort by">
+            {Object.entries(SORTS).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+          <div className="search">
+            <Search />
+            <input id="app-search" className="input" placeholder="Search company, role, job id…   /" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
         </div>
       </div>
 
@@ -114,12 +202,30 @@ export function Applications() {
           <table className="t">
             <thead>
               <tr>
-                {th("company", "Company")}
+                <SortTh k="company" sort={sort} setSort={setSort}>
+                  Company
+                </SortTh>
                 <th>Role</th>
-                {th("status", "Status")}
-                <th>Stage</th>
-                {th("applied_at", "Applied")}
-                {th("updated", "Last update")}
+                <th>Type</th>
+                <th>Status</th>
+                <SortTh k="stage" sort={sort} setSort={setSort}>
+                  Furthest stage
+                </SortTh>
+                <SortTh k="recent" sort={sort} setSort={setSort}>
+                  Applied
+                </SortTh>
+                <th>Assessment</th>
+                <SortTh k="upcoming" sort={sort} setSort={setSort}>
+                  Interview
+                </SortTh>
+                <th>Rejected</th>
+                <SortTh k="pay" sort={sort} setSort={setSort}>
+                  Historical pay
+                </SortTh>
+                <th>Recruiter</th>
+                <SortTh k="updated" sort={sort} setSort={setSort}>
+                  Updated
+                </SortTh>
                 <th>Source</th>
               </tr>
             </thead>
@@ -130,7 +236,7 @@ export function Applications() {
                   <tr key={a.id} className={open === a.id ? "sel" : ""} onClick={() => setOpen(a.id)}>
                     <td>
                       <div className="cell-co">
-                        <Monogram name={a.company} />
+                        <Monogram name={a.company} domain={domainOf(a.recruiter_email, a.url)} />
                         <b>{a.company}</b>
                         {a.starred ? <Star size={13} fill="currentColor" style={{ color: "var(--s-action)" }} aria-label="Starred" /> : null}
                       </div>
@@ -139,6 +245,14 @@ export function Applications() {
                       <div className="cell-role" title={a.role}>
                         {a.role}
                       </div>
+                      {(a.job_id || a.location) && (
+                        <div className="faint num" style={{ fontSize: 11.5 }}>
+                          {[a.job_id, a.location].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </td>
+                    <td className="muted" style={{ fontSize: 12.5 }}>
+                      {a.kind ? TYPE_LABEL[a.kind] : <span className="faint">—</span>}
                     </td>
                     <td>
                       <span className="row" style={{ gap: 6 }}>
@@ -147,19 +261,46 @@ export function Applications() {
                       </span>
                     </td>
                     <td>
-                      <StageTrack stage={a.stage} status={a.status} />
+                      <span className="row" style={{ gap: 8 }}>
+                        <Gem kind={gemOfStatus(a.status, a.stage)} size={20} title={STAGE_LABEL[a.stage]} />
+                        <StageTrack stage={a.stage} status={a.status} />
+                      </span>
                     </td>
-                    <td className="num muted" style={{ fontSize: 12.5 }}>
-                      {a.applied_at ? fmtDate(a.applied_at) : <span className="faint">—</span>}
+                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.applied_at)}</td>
+                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.assessment_at)}</td>
+                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.interview_at)}</td>
+                    <td className="num muted" style={{ fontSize: 12.5 }}>{day(a.rejection_at)}</td>
+                    <td className="num" style={{ fontSize: 12.5 }} title={a.pay ? `Historical estimate${a.pay.year ? ` for ${a.pay.year}` : ""}, from ${a.pay.source_name ?? "the source on file"}. Not an offer to you.` : "No verified figure on file"}>
+                      {a.pay ? (
+                        a.pay.source_url ? (
+                          <a href={a.pay.source_url} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()} style={{ textDecoration: "underline", textUnderlineOffset: 3 }}>
+                            {fmtPay(a.pay)}
+                          </a>
+                        ) : (
+                          fmtPay(a.pay)
+                        )
+                      ) : (
+                        <span className="faint">Not available</span>
+                      )}
+                    </td>
+                    <td className="muted" style={{ fontSize: 12.5 }}>
+                      {a.recruiter_name ?? a.recruiter_email ?? <span className="faint">—</span>}
                     </td>
                     <td className="muted" style={{ fontSize: 12.5 }}>
                       {ago(a.last_event ?? a.updated_at ?? a.applied_at)}
                     </td>
                     <td>
-                      <span className="tag">
-                        <src.icon />
-                        {src.label}
-                      </span>
+                      {a.last_gmail ? (
+                        <a className="tag" href={`https://mail.google.com/mail/u/0/#all/${a.last_gmail}`} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>
+                          <Mail />
+                          Email
+                        </a>
+                      ) : (
+                        <span className="tag">
+                          <src.icon />
+                          {src.label}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );
@@ -169,14 +310,26 @@ export function Applications() {
         )}
       </div>
 
-      {open !== null && <Drawer id={open} onClose={close} onSaved={() => void reload()} />}
+      {open !== null && <Drawer key={open} id={open} all={data ?? []} onClose={close} onSaved={() => void reload()} />}
     </div>
+  );
+}
+
+/** A column heading that sorts the table by its own value. */
+function SortTh({ k, sort, setSort, children }: { k: string; sort: string; setSort: (k: string) => void; children: React.ReactNode }) {
+  const on = sort === k;
+  return (
+    <th className={`sortable ${on ? "on" : ""}`} aria-sort={on ? (SORTS[k]?.desc ? "descending" : "ascending") : undefined} onClick={() => setSort(on ? "company" : k)} title={on ? "Sorted. Click to sort by company" : `Sort: ${SORTS[k]?.label}`}>
+      {children}
+      {on ? (SORTS[k]?.desc ? " ↓" : " ↑") : ""}
+    </th>
   );
 }
 
 type Full = Application & { timeline: Event[] };
 
-function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => void; onSaved: () => void }) {
+function Drawer({ id, all, onClose, onSaved }: { id: number | "new"; all: Application[]; onClose: () => void; onSaved: () => void }) {
+  const [mergeFrom, setMergeFrom] = useState("");
   const toast = useToast();
   const [app, setApp] = useState<Full | null>(null);
   const [form, setForm] = useState<Partial<Application>>(id === "new" ? { company: "", role: "", status: "applied", stage: "application", applied_at: new Date().toISOString().slice(0, 10) } : {});
@@ -200,7 +353,15 @@ function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => v
   }, [onClose]);
 
   const set = <K extends keyof Application>(k: K, v: Application[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const fields = ["company", "role", "job_id", "location", "url", "status", "stage", "applied_at", "notes", "pay_hourly"] as const;
+  const fields = ["company", "role", "job_id", "location", "url", "status", "stage", "applied_at", "notes", "pay_hourly", "employment_type", "recruiter_name", "recruiter_email", "offer_comp"] as const;
+  const merge = async () => {
+    const other = all.find((a) => a.id === Number(mergeFrom));
+    if (!app || !other || !confirm(`Merge ${other.company} · ${other.role} into this application? Its emails and notes move here and it is removed.`)) return;
+    await act(`/api/applications/${app.id}/merge`, { from: other.id });
+    setMergeFrom("");
+    toast("Merged");
+  };
+  const others = app ? all.filter((a) => a.id !== app.id).sort((x, y) => Number(y.company.toLowerCase() === app.company.toLowerCase()) - Number(x.company.toLowerCase() === app.company.toLowerCase()) || x.company.localeCompare(y.company)) : [];
   const dirty = id === "new" || fields.some((k) => (form[k] ?? null) !== (app?.[k] ?? null));
 
   const save = async () => {
@@ -244,9 +405,9 @@ function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => v
       <div className="scrim" onClick={onClose} />
       <aside className="drawer" role="dialog" aria-label="Application">
         <div className="drawer-head">
-          {id !== "new" && app ? <Monogram name={app.company} /> : null}
+          {id !== "new" && app ? <Monogram name={app.company} domain={domainOf(app.recruiter_email, app.url)} size={44} /> : null}
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 600, fontSize: 16, letterSpacing: "-0.02em" }}>{id === "new" ? "New application" : app?.company}</div>
+            <div style={{ fontFamily: "var(--display)", fontWeight: 400, fontSize: 24, letterSpacing: "-0.02em", lineHeight: 1.15 }}>{id === "new" ? "New application" : app?.company}</div>
             <div className="muted" style={{ fontSize: 13 }}>
               {id === "new" ? "Something you applied to that is not in your email" : app?.role}
             </div>
@@ -323,6 +484,29 @@ function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => v
                 <label htmlFor="f-loc">Location</label>
                 <input id="f-loc" className="input" value={form.location ?? ""} onChange={(e) => set("location", e.target.value || null)} />
               </div>
+              <div className="field">
+                <label htmlFor="f-type">Employment type</label>
+                <select id="f-type" className="select" value={form.employment_type ?? ""} onChange={(e) => set("employment_type", (e.target.value || null) as Employment | null)}>
+                  <option value="">Not stated</option>
+                  {EMPLOYMENT.map((t) => (
+                    <option key={t} value={t}>
+                      {TYPE_LABEL[t]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="f-offer">Pay offered to you</label>
+                <input id="f-offer" className="input" value={form.offer_comp ?? ""} placeholder="As the offer states it" onChange={(e) => set("offer_comp", e.target.value || null)} />
+              </div>
+              <div className="field">
+                <label htmlFor="f-rec">Recruiter</label>
+                <input id="f-rec" className="input" value={form.recruiter_name ?? ""} onChange={(e) => set("recruiter_name", e.target.value || null)} />
+              </div>
+              <div className="field">
+                <label htmlFor="f-rece">Recruiter email</label>
+                <input id="f-rece" className="input" value={form.recruiter_email ?? ""} onChange={(e) => set("recruiter_email", e.target.value || null)} />
+              </div>
               <div className="field wide">
                 <label htmlFor="f-url">Posting link</label>
                 <input id="f-url" className="input" value={form.url ?? ""} placeholder="https://" onChange={(e) => set("url", e.target.value || null)} />
@@ -333,6 +517,11 @@ function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => v
               </div>
             </div>
             {form.status !== app?.status && id !== "new" && <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>Changing the status by hand locks it: later emails are still added to the timeline but no longer move the status.</div>}
+            {app && (
+              <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>
+                What you type here stays: later emails only fill fields that are still empty. Historical pay for this role: <b>{fmtPay(all.find((a) => a.id === app.id)?.pay)}</b> (an estimate, not an offer).
+              </div>
+            )}
           </div>
 
           {app && (
@@ -363,12 +552,37 @@ function Drawer({ id, onClose, onSaved }: { id: number | "new"; onClose: () => v
                           )}
                         </div>
                         {e.subject && <div className="tl-subject">“{e.subject}”</div>}
+                        {(e.occurs_at || e.round || e.platform) && <div className="tl-subject">{[e.round, e.platform, e.occurs_at && `on ${fmtDate(e.occurs_at, { month: "short", day: "numeric", year: "numeric" })}`].filter(Boolean).join(" · ")}</div>}
                         {e.detail && <div className="tl-subject">{e.detail}</div>}
+                        {e.evidence && <div className="tl-subject faint">Evidence: “{e.evidence}”{typeof e.confidence === "number" ? ` (${Math.round(e.confidence * 100)}% sure)` : ""}</div>}
                       </div>
                     </div>
                   );
                 })}
                 {!app.timeline.length && <div className="faint">No events yet.</div>}
+              </div>
+            </div>
+          )}
+
+          {app && others.length > 0 && (
+            <div>
+              <div className="section-title">Merge a duplicate</div>
+              <div className="row">
+                <select className="select" value={mergeFrom} onChange={(e) => setMergeFrom(e.target.value)} aria-label="Application to merge into this one">
+                  <option value="">Choose the duplicate…</option>
+                  {others.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.company} · {a.role}
+                      {a.job_id ? ` (${a.job_id})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <button className="btn" disabled={!mergeFrom} onClick={merge}>
+                  <GitMerge /> Merge
+                </button>
+              </div>
+              <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>
+                The duplicate's emails and notes move here, and later mail for its title or job id comes here too.
               </div>
             </div>
           )}

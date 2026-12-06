@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type LucideIcon } from "lucide-react";
 import type { Employment, Pay, Stage, Status } from "./api";
+import { CoLogo } from "./art";
 
 /* ── status & stage ────────────────────────────────────────── */
 
@@ -66,18 +67,7 @@ export const EVENT: Record<string, { label: string; icon: LucideIcon; color: str
   message: { label: "Message", icon: MessageSquare, color: "var(--text-2)" },
 };
 
-/** The mark: two eyes on an ink tile, looking up and ahead. */
-export function Logo({ size = 28 }: { size?: number }) {
-  return (
-    <svg className="logo" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-      <rect width="32" height="32" rx="9" fill="var(--logo-bg)" />
-      <circle cx="10.6" cy="17" r="5.3" fill="var(--accent)" />
-      <circle cx="21.4" cy="17" r="5.3" fill="var(--accent)" />
-      <circle cx="12.4" cy="15.3" r="2.4" fill="var(--logo-bg)" />
-      <circle cx="23.2" cy="15.3" r="2.4" fill="var(--logo-bg)" />
-    </svg>
-  );
-}
+export { Logo } from "./art";
 
 export function Pill({ status }: { status: Status }) {
   const s = STATUS[status];
@@ -101,16 +91,9 @@ export function StageTrack({ stage, status }: { stage: Stage; status: Status }) 
   );
 }
 
-export function Monogram({ name }: { name: string }) {
-  const letters = name
-    .replace(/[^A-Za-z0-9 ]/g, "")
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase();
-  return <span className="mono-av">{letters || "?"}</span>;
+/** The company's logo, or its initials on a tile. */
+export function Monogram({ name, domain, size = 32 }: { name: string; domain?: string | null; size?: number }) {
+  return <CoLogo name={name} domain={domain} size={size} />;
 }
 
 /* ── dates ─────────────────────────────────────────────────── */
@@ -263,7 +246,7 @@ export function Bars({ rows, format = String, onPick }: { rows: { name: string; 
   return (
     <div>
       {rows.map((r) => (
-        <div key={r.name} className="funnel-row" style={{ cursor: onPick ? "pointer" : undefined }} onClick={() => onPick?.(r.name)} title={r.sub}>
+        <div key={r.name} className="funnel-row" style={{ cursor: onPick ? "pointer" : undefined, gridTemplateColumns: "140px 1fr 72px", ["--c" as string]: "var(--s-applied)" }} onClick={() => onPick?.(r.name)} title={r.sub}>
           <span className="muted" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
             {r.name}
           </span>
@@ -296,10 +279,10 @@ export function MonthlyPairs({ data }: { data: { month: string; applied: number;
         <div key={r.month} className="funnel-row" title={`${r.applied} applied, ${r.rejected} rejected`}>
           <span className="muted num">{fmtDate(`${r.month}-15`, { month: "short", year: "2-digit" })}</span>
           <div style={{ display: "grid", gap: 3 }}>
-            <div className="funnel-bar" style={{ ["--c" as string]: "var(--s-applied)" }}>
+            <div className="funnel-bar" style={{ height: 9, ["--c" as string]: "var(--s-applied)" }}>
               <span style={{ width: `${(r.applied / max) * 100}%` }} />
             </div>
-            <div className="funnel-bar" style={{ ["--c" as string]: "var(--s-rejected)" }}>
+            <div className="funnel-bar" style={{ height: 9, ["--c" as string]: "var(--s-rejected)" }}>
               <span style={{ width: `${(r.rejected / max) * 100}%` }} />
             </div>
           </div>

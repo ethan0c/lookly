@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { Inbox, LayoutGrid, ListChecks, LogOut, Moon, RefreshCw, Settings as Cog, Sun, Wand2 } from "lucide-react";
-import { syncAll, useData, type AppState } from "./api";
-import { ago, navigate, ToastHost, useLocation, useToast } from "./ui";
+import { ArrowRight, Check, LogOut, Moon, RefreshCw, Settings as Cog, Sun } from "lucide-react";
+import { api, syncAll, useData, type AppState } from "./api";
+import { ago, EVENT, navigate, ToastHost, useLocation, useToast } from "./ui";
+import { Logo } from "./art";
 import { Overview } from "./pages/Overview";
 import { Applications } from "./pages/Applications";
 import { InboxPage } from "./pages/Inbox";
 import { AutoApply } from "./pages/AutoApply";
 import { Settings } from "./pages/Settings";
+import { AuditPage } from "./pages/Audit";
+import { PayPage } from "./pages/Pay";
 
 export function App() {
   return (
@@ -29,12 +32,17 @@ function Shell() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem("lookly-theme", theme);
   }, [theme]);
+  const [palette, setPalette] = useState(document.documentElement.dataset.palette ?? "dusk");
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette;
+    localStorage.setItem("lookly-palette", palette);
+  }, [palette]);
 
   const runSync = async () => {
     setSyncing(true);
     try {
       const r = await syncAll((t) => t.more && toast(`${t.scanned} emails read so far…`));
-      toast(`${r.scanned} emails read · ${r.added} new · ${r.updated} updated · ${r.pending} to check`);
+      toast(`${r.scanned} emails read · ${r.added} new · ${r.updated} updated · ${r.pending} to check${r.failures ? ` · ${r.failures} the AI reader could not read` : ""}`, r.failures > 0);
       setBump((b) => b + 1);
     } catch (e) {
       toast((e as Error).message, true);
@@ -49,62 +57,60 @@ function Shell() {
   const hosted = s?.mode === "hosted";
   const live = syncing || !!s?.syncing;
   const nav = [
-    { to: "/", label: "Overview", icon: LayoutGrid },
-    { to: "/applications", label: "Applications", icon: ListChecks },
-    { to: "/inbox", label: "Inbox", icon: Inbox, count: s?.pendingInbox ?? 0 },
-    { to: "/apply", label: "Auto-apply", icon: Wand2, mac: hosted },
+    { to: "/", label: "Today" },
+    { to: "/applications", label: "Applications" },
+    { to: "/inbox", label: "Inbox", count: s?.pendingInbox ?? 0 },
+    { to: "/pay", label: "Pay" },
+    { to: "/audit", label: "Email audit" },
+    { to: "/apply", label: "Auto-apply", mac: hosted },
   ];
 
   return (
     <div className="shell">
-      <aside className="side">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden />
-          <div>
-            <div className="brand-name">Lookly</div>
-            <div className="brand-sub">Job search, on record</div>
-          </div>
-        </div>
-        {nav.map((n) => (
-          <button key={n.to} className={`nav-item ${path === n.to ? "on" : ""}`} onClick={() => navigate(n.to)}>
-            <n.icon />
-            {n.label}
-            {n.count ? <span className="nav-count">{n.count}</span> : null}
-            {"mac" in n && n.mac ? <span className="nav-count quiet">Mac</span> : null}
-          </button>
-        ))}
-        <div className="nav-label">Workspace</div>
-        <button className={`nav-item ${path === "/settings" ? "on" : ""}`} onClick={() => navigate("/settings")}>
-          <Cog />
-          Settings
+      {s && s.news.length > 0 && <Announce news={s.news} onSeen={() => void api("/api/news/seen", { method: "POST" }).then(state.reload)} />}
+      <header className="top">
+        <button className="brand" onClick={() => navigate("/")} aria-label="Lookly, today">
+          <Logo size={30} />
+          <span className="brand-name">lookly</span>
         </button>
-
-        <div className="side-foot">
-          <div className="sync-line">
+        <nav className="top-nav" aria-label="Pages">
+          {nav.map((n) => (
+            <button key={n.to} className={`nav-item ${path === n.to ? "on" : ""}`} aria-current={path === n.to ? "page" : undefined} onClick={() => navigate(n.to)}>
+              {n.label}
+              {n.count ? <span className="nav-count">{n.count}</span> : null}
+              {"mac" in n && n.mac ? <span className="nav-count quiet">Mac</span> : null}
+            </button>
+          ))}
+        </nav>
+        <div className="top-right">
+          <span className="sync-line" title={s?.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : undefined}>
             <span className={`pulse ${live ? "live" : s?.gmail ? "" : "off"}`} />
             <span>{live ? "Reading Gmail…" : s?.gmail ? `Synced ${ago(s.settings.lastGoodSync)}` : "Gmail not connected"}</span>
-          </div>
-          <div className="row">
-            <button className="btn sm" style={{ flex: 1 }} disabled={live || !s?.gmail} onClick={runSync}>
-              <RefreshCw className={live ? "spin" : ""} />
-              Sync now
-            </button>
-            <button className="btn sm icon" aria-label="Switch theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-              {theme === "dark" ? <Sun /> : <Moon />}
-            </button>
-          </div>
-          {s?.gmail && s.settings.autoSync && <div className="faint">{hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`}</div>}
+          </span>
+          <PalettePicker value={palette} onChange={setPalette} />
+          <button className="btn icon ghost" aria-label="Switch theme" title="Switch theme" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </button>
+          <button className={`btn icon ${path === "/settings" ? "" : "ghost"}`} aria-label="Settings" title="Settings" onClick={() => navigate("/settings")}>
+            <Cog />
+          </button>
           {hosted && (
-            <a className="sync-line" href="/auth/logout" style={{ color: "var(--text-3)" }}>
-              <LogOut size={13} /> Sign out {s?.owner}
+            <a className="btn icon ghost" href="/auth/logout" aria-label={`Sign out ${s?.owner ?? ""}`} title={`Sign out ${s?.owner ?? ""}`}>
+              <LogOut />
             </a>
           )}
+          <button className="btn primary" disabled={live || !s?.gmail} onClick={runSync}>
+            <RefreshCw className={live ? "spin" : ""} />
+            Sync now
+          </button>
         </div>
-      </aside>
+      </header>
       <main className="main">
-        {path === "/" && <Overview key={bump} state={s} onSync={runSync} syncing={live} />}
+        {path === "/" && <Overview key={bump} state={s} onSync={runSync} syncing={live} reload={() => void state.reload()} />}
         {path === "/applications" && <Applications key={bump} />}
         {path === "/inbox" && <InboxPage key={bump} onChange={() => void state.reload()} />}
+        {path === "/pay" && <PayPage key={bump} />}
+        {path === "/audit" && <AuditPage key={bump} state={s} onChange={() => void state.reload()} />}
         {path === "/apply" && <AutoApply state={s} />}
         {path === "/settings" && <Settings state={s} reload={() => void state.reload()} />}
       </main>
@@ -112,13 +118,88 @@ function Shell() {
   );
 }
 
+const PALETTES = [
+  { id: "dusk", name: "Dusk", sub: "Cobalt night, apricot horizon" },
+  { id: "tide", name: "Tide", sub: "Petrol teal, coral horizon" },
+  { id: "ember", name: "Ember", sub: "Espresso and ember, slate hills" },
+];
+
+/** Three palettes built the same way; the page repaints the moment one is picked. */
+function PalettePicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => (e instanceof KeyboardEvent ? e.key === "Escape" : !(e.target as Element).closest(".palette")) && setOpen(false);
+    addEventListener("mousedown", close);
+    addEventListener("keydown", close);
+    return () => (removeEventListener("mousedown", close), removeEventListener("keydown", close));
+  }, [open]);
+  return (
+    <div className="palette">
+      <button className="btn icon ghost" aria-label="Colours" title="Colours" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="swatch-dot" />
+      </button>
+      {open && (
+        <div className="palette-menu" role="menu">
+          {PALETTES.map((p) => (
+            <button key={p.id} role="menuitemradio" aria-checked={value === p.id} className={`palette-item ${value === p.id ? "on" : ""}`} onClick={() => (onChange(p.id), setOpen(false))}>
+              <span className="swatch" data-palette={p.id}>
+                <span style={{ background: "linear-gradient(180deg, var(--sky-1), var(--sky-3))" }} />
+                <span style={{ background: "var(--land-1)" }} />
+              </span>
+              <span style={{ flex: 1 }}>
+                <span style={{ display: "block" }}>{p.name}</span>
+                <span className="faint" style={{ fontSize: 12.5 }}>
+                  {p.sub}
+                </span>
+              </span>
+              {value === p.id && <Check size={16} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** News since the last visit, as a strip across the top of every page. */
+function Announce({ news, onSeen }: { news: AppState["news"]; onSeen: () => void }) {
+  const open = (id: number) => navigate(`/applications?open=${id}`);
+  return (
+    <div className="announce" role="status">
+      <span>
+        New since you last looked:{" "}
+        {news.slice(0, 3).map((n, i) => (
+          <span key={n.id}>
+            {i > 0 && " · "}
+            <a href={`/applications?open=${n.application_id}`} onClick={(e) => (e.preventDefault(), open(n.application_id))}>
+              {n.company}
+            </a>{" "}
+            {(EVENT[n.kind]?.label ?? n.kind).toLowerCase()}
+          </span>
+        ))}
+        {news.length > 3 && ` and ${news.length - 3} more`}
+      </span>
+      <button onClick={onSeen}>
+        Mark seen <ArrowRight size={16} />
+      </button>
+    </div>
+  );
+}
+
 function SignIn() {
   return (
     <div style={{ minHeight: "100%", display: "grid", placeItems: "center", padding: 24 }}>
-      <div className="card" style={{ width: 380, padding: 32, textAlign: "center" }}>
-        <div className="brand-mark" style={{ margin: "0 auto 16px", width: 40, height: 40, borderRadius: 10 }} aria-hidden />
-        <div className="page-title">Lookly</div>
-        <div className="page-sub" style={{ marginBottom: 22 }}>Your job search, on record.</div>
+      <div className="card lk-up" style={{ width: 400, padding: 36, textAlign: "center" }}>
+        <div style={{ display: "flex", justifyContent: "center", marginBottom: 18 }}>
+          <Logo size={48} />
+        </div>
+        <h1 className="page-title" style={{ fontSize: 36, marginBottom: 24 }}>
+          Your job search,
+          <span className="second" style={{ display: "block" }}>
+            on record.
+          </span>
+        </h1>
         <a className="btn primary lg" style={{ width: "100%" }} href="/auth/login">
           Sign in with Google
         </a>
