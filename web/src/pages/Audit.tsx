@@ -72,8 +72,8 @@ export function AuditPage({ state, onChange }: { state: AppState | null; onChang
         <Figure label="Applications identified" value={a?.applicationsFromEmail} foot={a ? `${a.applications} on record in all` : ""} />
         <Figure label="Duplicates merged" value={a?.merged} foot="By you, or automatically when identical" />
         <Figure label="Read by the AI reader" value={a?.readByAi} foot={a?.model ?? "Rules only"} />
-        <Figure label="Last complete sync" value={a ? ago(a.lastGoodSync) : undefined} foot={a ? `From ${a.range.from ? fmtDate(a.range.from, full) : "the start of the mailbox"}` : ""} />
-        <Figure label="Last verification" value={a ? ago(a.verifiedAt) : undefined} foot="Assessments, interviews, rejections" />
+        <Figure label="Last complete sync" value={a ? (a.lastGoodSync ? ago(a.lastGoodSync) : "Not yet") : undefined} foot={a ? `From ${a.range.from ? fmtDate(a.range.from, full) : "the start of the mailbox"}` : ""} />
+        <Figure label="Last verification" value={a ? (a.verifiedAt ? ago(a.verifiedAt) : "Not yet") : undefined} foot="Assessments, interviews, rejections" />
       </div>
 
       {a && a.uncertain > 0 && (

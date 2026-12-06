@@ -6,8 +6,6 @@ import { ago, fmtDate, navigate, Skel, SkelRows, STAGES, STAGE_LABEL, useToast }
 import { sound } from "../sound";
 
 const DAY = 86_400_000;
-/** When an assessment invite gives no date, it is treated as due a week after it arrived. */
-const OA_DAYS = 7;
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
 const parse = (d: string) => new Date(d.length === 10 ? `${d}T12:00:00` : d);
@@ -28,30 +26,45 @@ function when(due: Date): { chip: string; tone: Todo["tone"] } {
   return { chip: fmtDate(due.toISOString()), tone: "" };
 }
 
-/** What needs you: assessments to take, interviews to book or prepare, recruiters to answer, offers to decide. */
+/** A to-do with no date of its own is dropped once the email behind it is this old: it is no longer waiting on you. */
+const STALE_DAYS = 30;
+
+/**
+ * What needs you: assessments to take, interviews to book or prepare, recruiters to answer, offers to
+ * decide. A due date is shown only when an email stated it; otherwise the row says when the email came.
+ */
 function todosOf(apps: Application[], done: Set<string>): Todo[] {
   const now = Date.now();
+  const startOfToday = new Date().setHours(0, 0, 0, 0);
   const out: Todo[] = [];
   for (const a of apps) {
     const key = `${a.id}:${a.status}`;
     if (done.has(key)) continue;
     const base = { key, app: a };
+    const fresh = (d: string | null | undefined) => !!d && now - parse(d).getTime() < STALE_DAYS * DAY;
+    const since = (verb: string, d: string | null | undefined) => (d ? `${verb} ${ago(d)}` : "");
     if (a.status === "assessment") {
-      const at = a.assessment_at ? parse(a.assessment_at) : null;
-      const due = at ? (at.getTime() > now ? at : new Date(at.getTime() + OA_DAYS * DAY)) : null;
-      const late = due && due.getTime() < now;
-      out.push({ ...base, gem: "assessment", title: "Take the online assessment", due, ...(due && !late ? when(due) : { chip: a.assessment_at ? `Invited ${ago(a.assessment_at)}` : "No date given", tone: late ? "late" : "" }) });
+      const due = a.assessment_due ? parse(a.assessment_due) : null;
+      const invited = a.assessment_invited ?? a.last_event;
+      if (due) out.push({ ...base, gem: "assessment", title: "Take the online assessment", due, ...when(due) });
+      else if (fresh(invited)) out.push({ ...base, gem: "assessment", title: "Take the online assessment", due: null, chip: since("Invited", invited), tone: "" });
     } else if (a.status === "interview" || a.status === "interview_scheduled" || a.status === "final_round") {
-      const at = a.interview_at ? parse(a.interview_at) : null;
-      const upcoming = at && at.getTime() > now - DAY / 2 ? at : null;
-      const title = a.status === "final_round" ? "Prepare for the final round" : upcoming ? "Prepare for the interview" : "Book the interview";
-      out.push({ ...base, gem: "interview", title, due: upcoming, ...(upcoming ? when(upcoming) : { chip: a.interview_at ? `Invited ${ago(a.interview_at)}` : "", tone: "" }) });
+      const on = a.interview_on ? parse(a.interview_on) : null;
+      const invited = a.interview_invited ?? a.last_event;
+      const final = a.status === "final_round";
+      // An interview with a date that has passed has happened: nothing is left to do for it.
+      if (on && on.getTime() < startOfToday) continue;
+      if (on) out.push({ ...base, gem: "interview", title: final ? "Prepare for the final round" : "Prepare for the interview", due: on, ...when(on) });
+      else if (fresh(invited)) out.push({ ...base, gem: "interview", title: a.status === "interview_scheduled" ? "Prepare for the interview" : final ? "Book the final round" : "Book the interview", due: null, chip: since("Invited", invited), tone: "" });
     } else if (a.status === "recruiter" || a.status === "action") {
-      out.push({ ...base, gem: "reply", title: a.status === "recruiter" ? "Reply to the recruiter" : "Do what they asked", due: null, chip: `Wrote ${ago(a.last_event ?? a.updated_at)}`, tone: "" });
+      const wrote = a.last_event ?? a.updated_at;
+      if (fresh(wrote)) out.push({ ...base, gem: "reply", title: a.status === "recruiter" ? "Reply to the recruiter" : "Do what they asked", due: null, chip: since("Wrote", wrote), tone: "" });
     } else if (a.status === "offer") {
-      out.push({ ...base, gem: "offer", title: "Decide on the offer", due: null, chip: a.offer_comp ?? "", tone: "soon" });
+      const due = a.offer_due ? parse(a.offer_due) : null;
+      out.push({ ...base, gem: "offer", title: "Decide on the offer", due, ...(due ? when(due) : { chip: a.offer_comp ?? since("Offered", a.last_event), tone: "soon" as const }) });
     }
   }
+  // Dated ones first, soonest first; then the undated, newest email first.
   return out.sort((x, y) => (x.due && y.due ? x.due.getTime() - y.due.getTime() : x.due ? -1 : y.due ? 1 : (y.app.last_event ?? "").localeCompare(x.app.last_event ?? "")));
 }
 
@@ -85,10 +98,10 @@ export function useToday(apps: Application[] | null) {
     const now = Date.now();
     const todos = todosOf(list, done);
     const upcoming = list
-      .filter((a) => a.interview_at && !CLOSED.has(a.status) && parse(a.interview_at).getTime() > now - 2 * 3_600_000)
-      .sort((x, y) => parse(x.interview_at!).getTime() - parse(y.interview_at!).getTime());
+      .filter((a) => a.interview_on && !CLOSED.has(a.status) && parse(a.interview_on).getTime() > (hasTime(a.interview_on) ? now - 2 * 3_600_000 : new Date().setHours(0, 0, 0, 0)))
+      .sort((x, y) => parse(x.interview_on!).getTime() - parse(y.interview_on!).getTime());
     const weekEnd = now + 7 * DAY;
-    const interviewsThisWeek = upcoming.filter((a) => parse(a.interview_at!).getTime() < weekEnd).length;
+    const interviewsThisWeek = upcoming.filter((a) => parse(a.interview_on!).getTime() < weekEnd).length;
     const sentThisWeek = list.filter((a) => a.applied_at && parse(a.applied_at).getTime() > now - 7 * DAY).length;
     const offers = list.filter((a) => a.status === "offer" || a.status === "offer_accepted").length;
     const reached = STAGES.map((s, i) => ({ stage: s, n: list.filter((a) => STAGES.indexOf(a.stage) >= i).length }));
@@ -186,7 +199,7 @@ function NextInterview({ app, loaded }: { app: Application | null; loaded: boole
         </div>
       </button>
     );
-  const at = parse(app.interview_at!);
+  const at = parse(app.interview_on!);
   return (
     <button className="next-card lk-up lk-lift" onClick={open}>
       <CoLogo name={app.company} domain={domainOf(app.recruiter_email, app.url)} size={48} />
@@ -196,8 +209,8 @@ function NextInterview({ app, loaded }: { app: Application | null; loaded: boole
         <div className="next-sub">{app.role}</div>
       </div>
       <div className="next-when">
-        <div className="next-time">{hasTime(app.interview_at) ? at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString(undefined, { day: "numeric" })}</div>
-        <div className="next-day">{hasTime(app.interview_at) ? when(at).chip : at.toLocaleDateString(undefined, { weekday: "long", month: "short" })}</div>
+        <div className="next-time">{hasTime(app.interview_on) ? at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : at.toLocaleDateString(undefined, { day: "numeric" })}</div>
+        <div className="next-day">{hasTime(app.interview_on) ? when(at).chip : at.toLocaleDateString(undefined, { weekday: "long", month: "short" })}</div>
       </div>
     </button>
   );

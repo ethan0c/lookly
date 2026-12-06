@@ -32,6 +32,11 @@ export type Application = {
   also_known?: string | null;
   assessment_at?: string | null;
   interview_at?: string | null;
+  assessment_invited?: string | null;
+  assessment_due?: string | null;
+  interview_invited?: string | null;
+  interview_on?: string | null;
+  offer_due?: string | null;
   rejection_at?: string | null;
   last_gmail?: string | null;
   kind?: Employment | null;

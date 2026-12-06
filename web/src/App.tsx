@@ -102,11 +102,11 @@ function Shell() {
           ))}
         </nav>
         <div className="top-right">
-          <span className="sync-line" title={s?.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : undefined}>
+          <span className="sync-line" title={s?.gmail && syncNote(s).why ? syncNote(s).why : s?.gmail && s.settings.autoSync ? (s.settings.syncEvery === "weekly" ? "Synced once a week" : hosted ? "Synced daily by Vercel Cron" : `Daily at ${s.settings.syncTime} while Lookly runs`) : undefined}>
             {s ? (
               <>
                 <span className={`pulse ${live ? "live" : s.gmail ? "" : "off"}`} />
-                <span>{live ? "Reading Gmail…" : s.gmail ? `Synced ${ago(s.settings.lastGoodSync)}` : "Gmail not connected"}</span>
+                <span>{live ? "Reading Gmail…" : s.gmail ? syncNote(s).text : "Gmail not connected"}</span>
               </>
             ) : (
               <Skel w={110} h={10} />
@@ -152,7 +152,23 @@ function smoothly(change: () => void) {
   doc.startViewTransition(() => flushSync(change));
 }
 
-/** Sound effects and the generated soundtrack, each on its own switch. */
+/**
+ * What the last read of Gmail amounts to. "Synced" is said only of a run that read everything; a run
+ * that failed or stopped early is named as that, with the last complete one beside it.
+ */
+function syncNote(s: AppState): { text: string; why?: string } {
+  const good = s.settings.lastGoodSync;
+  const last = s.runs.find((r) => r.finished_at && r.mode !== "verify");
+  const complete = good ? `Synced ${ago(good)}` : null;
+  // A run newer than the last complete one that did not finish the job.
+  if (last && (!good || last.started_at > good)) {
+    if (last.error) return { text: complete ? `${complete} · last try failed` : `Sync failed ${ago(last.finished_at)}`, why: last.error };
+    if (last.more) return { text: complete ? `${complete} · more to read` : `Partly synced ${ago(last.finished_at)}`, why: "The last run stopped with mail still unread. Sync again to continue." };
+  }
+  return { text: complete ?? "Not synced yet" };
+}
+
+/** Sound effects and the soundtrack, each on its own switch. */
 function SoundMenu() {
   const prefs = useSound();
   const [open, setOpen] = useState(false);
@@ -185,7 +201,7 @@ function SoundMenu() {
           <label className="sound-row">
             <span className="grow">
               <span style={{ display: "block" }}>Ambient music</span>
-              <span className="faint">Slow pads, made as it plays</span>
+              <span className="faint">A lounge track, on a loop</span>
             </span>
             <button type="button" role="switch" aria-checked={prefs.music} className={`switch ${prefs.music ? "on" : ""}`} onClick={() => flip("music")} />
           </label>

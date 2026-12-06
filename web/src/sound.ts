@@ -1,7 +1,6 @@
 /**
- * Lookly's sounds, made live with the Web Audio API: no audio files, nothing to license, nothing to
- * download. Short effects for presses and outcomes, and an optional ambient soundtrack that is
- * generated as it plays, so it never repeats the same way.
+ * Lookly's sounds, through the Web Audio API. Short effects for presses and outcomes are made live,
+ * with no audio files; the optional soundtrack is one recorded track, looped.
  *
  * Browsers allow audio only after the person has interacted with the page, so nothing plays until
  * the first click, and the soundtrack starts only when it is switched on.
@@ -166,87 +165,54 @@ export const sound = {
 
 /* ── the soundtrack ────────────────────────────────────────── */
 
-// Four slow chords (Cmaj9, Am9, Fmaj7#11, G6/9), each held about nine seconds, with sparse plucked
-// notes from the pentatonic scale over them. Pads are detuned pairs through a slow, breathing filter.
-const CHORDS = [
-  [48, 55, 64, 71, 74],
-  [45, 52, 60, 67, 71],
-  [41, 48, 57, 64, 66],
-  [43, 50, 59, 64, 69],
-];
-const PLUCKS = [72, 74, 76, 79, 81, 84, 86, 88];
+// One recorded track, looped. It is fetched only when the music is first switched on.
+const TRACK = "/music/lounge.mp3";
+const LEVEL = 0.22;
 
 const music = (() => {
+  let buf: AudioBuffer | null = null;
+  let loading: Promise<AudioBuffer> | null = null;
+  let src: AudioBufferSourceNode | null = null;
   let bus: GainNode | null = null;
-  let timer = 0;
-  let chord = 0;
-  let playing = false;
-
-  function pad(notes: number[], dur: number) {
-    const c = ctx!;
-    const t = c.currentTime;
-    const lp = c.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.setValueAtTime(500, t);
-    lp.frequency.linearRampToValueAtTime(1400, t + dur * 0.5);
-    lp.frequency.linearRampToValueAtTime(600, t + dur);
-    lp.Q.value = 0.7;
-    const g = c.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.05, t + 2.5);
-    g.gain.setValueAtTime(0.05, t + dur - 2.5);
-    g.gain.linearRampToValueAtTime(0, t + dur + 1.5);
-    lp.connect(g);
-    g.connect(bus!);
-    const send = c.createGain();
-    send.gain.value = 0.6;
-    g.connect(send).connect(room!);
-    for (const n of notes)
-      for (const cents of [-6, 6]) {
-        const o = c.createOscillator();
-        o.type = n < 50 ? "sine" : "triangle";
-        o.frequency.value = midi(n);
-        o.detune.value = cents;
-        o.connect(lp);
-        o.start(t);
-        o.stop(t + dur + 2);
-      }
-  }
-
-  function step() {
-    if (!playing || !ctx) return;
-    const dur = 9;
-    pad(CHORDS[chord % CHORDS.length]!, dur);
-    // Three to five plucks scattered over the chord, never on a grid.
-    const n = 3 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < n; i++) {
-      const p = PLUCKS[Math.floor(Math.random() * PLUCKS.length)]!;
-      note(midi(p), { at: 0.8 + Math.random() * (dur - 2), dur: 2.2, type: "sine", gain: 0.035, attack: 0.01, wet: 0.9, out: bus! });
-    }
-    chord++;
-    timer = window.setTimeout(step, dur * 1000);
-  }
 
   return {
     async start() {
       const c = audio();
-      if (!c || playing) return;
-      playing = true;
-      bus = c.createGain();
-      bus.gain.setValueAtTime(0, c.currentTime);
-      bus.gain.linearRampToValueAtTime(1, c.currentTime + 3);
-      bus.connect(master!);
-      step();
+      if (!c || !master || src) return;
+      try {
+        loading ??= fetch(TRACK)
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`music: ${r.status}`))))
+          .then((a) => c.decodeAudioData(a));
+        buf ??= await loading;
+        // Switched off, or started twice, while the track was loading.
+        if (!prefs.music || src) return;
+        bus = c.createGain();
+        bus.gain.value = 0.0001;
+        bus.connect(master);
+        src = c.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(bus);
+        src.start();
+        bus.gain.exponentialRampToValueAtTime(LEVEL, c.currentTime + 1.5);
+      } catch {
+        loading = null;
+      }
     },
     stop() {
-      if (!playing || !ctx || !bus) return;
-      playing = false;
-      clearTimeout(timer);
+      if (!src || !bus || !ctx) return;
+      const s = src;
       const b = bus;
-      b.gain.cancelScheduledValues(ctx.currentTime);
-      b.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
-      setTimeout(() => b.disconnect(), 4000);
-      bus = null;
+      src = bus = null;
+      b.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.15);
+      setTimeout(() => {
+        try {
+          s.stop();
+        } catch {
+          /* already stopped */
+        }
+        b.disconnect();
+      }, 800);
     },
   };
 })();

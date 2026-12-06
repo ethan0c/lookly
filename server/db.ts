@@ -348,6 +348,11 @@ export async function claimLock(name: string): Promise<string | null> {
   );
   return rows.length ? token : null;
 }
+/** Keeps a held lock alive while a long run is still working. Returns false when the lock was lost. */
+export async function renewLock(name: string, token: string): Promise<boolean> {
+  const rows = await q("UPDATE settings SET value = ? WHERE key = ? AND value::json->>'token' = ? RETURNING key", [JSON.stringify({ token, until: Date.now() + SYNC.lockMs }), `lock:${name}`, token]);
+  return rows.length > 0;
+}
 export async function releaseLock(name: string, token: string): Promise<void> {
   await q("DELETE FROM settings WHERE key = ? AND value::json->>'token' = ?", [`lock:${name}`, token]);
 }

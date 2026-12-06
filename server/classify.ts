@@ -40,6 +40,12 @@ export function kindOf(subject: string, snippet: string): Kind | "unclear" | nul
   return real.length === 1 ? (real[0] as Kind) : "unclear";
 }
 
+/**
+ * A reply in a conversation ("Re: …"): a person writing back, never the receipt an employer's system
+ * sends when an application goes in. It can say "we are still reviewing applications" and still be a reply.
+ */
+export const isReply = (m: Pick<Mail, "subject">) => /^\s*(?:re|aw|sv|antw)\s*(?:\[\d+\])?\s*:/i.test(m.subject);
+
 /** Mail that talks about jobs without being about an application of the person's. */
 const NOISE_SENDERS = /jobalerts|jobs-noreply@linkedin|messages-noreply@linkedin|@indeed\.com$|@(?:e\.)?glassdoor|joinhandshake\.com$|@ziprecruiter|@simplify\.jobs$|@wellfound|@hired\.com|newsletter|@substack|@medium\.com/i;
 const NOISE_SUBJECTS = /new jobs? (?:for you|match|alert)|jobs? (?:you may|you might) (?:like|be interested)|recommended jobs|job alert|is hiring|\bhiring now\b|webinar|newsletter|career fair|info session|\bevent\b.*\bregist|your (?:weekly|daily) digest|people viewed your profile/i;
@@ -74,6 +80,9 @@ const COMPANY_PATTERNS: RegExp[] = [
   /^([A-Z0-9][\w&.'’ -]{1,40}?) (?:application|careers|recruiting|update|interview|assessment)\b/,
 ];
 
+/** A captured name without the word that introduced it: "at Intuit" is Intuit. */
+export const bareCompany = (s: string) => tidy(tidy(s).replace(/^(?:at|with|from)\s+/i, ""));
+
 /** A phrase that could be an employer's name, and not a scrap of the sentence around it. */
 const plausibleCompany = (name: string) => !/^(the|a|an|this|us|you)$/i.test(name) && !/\b(your|our|we|we've|you|thank|thanks|got|received|regarding|update on|position|role|team|internship|program|re|fwd?)\b/i.test(name);
 
@@ -82,7 +91,7 @@ export function companyOf(m: Pick<Mail, "from" | "fromName" | "subject" | "snipp
   for (const re of COMPANY_PATTERNS) {
     for (const text of [m.subject, m.snippet]) {
       const hit = re.exec(text)?.[1];
-      const name = hit ? tidy(hit) : "";
+      const name = hit ? bareCompany(hit) : "";
       if (name && name.length >= 2 && plausibleCompany(name)) return name;
     }
   }
@@ -104,6 +113,14 @@ const ROLE_PATTERNS: RegExp[] = [
   / [-–|] ([^-–|]{3,90}(?:intern|internship|engineer|developer|analyst|scientist|program|co-?op)[^-–|]{0,40})$/i,
 ];
 
+/**
+ * A role as captured, without the sentence that led into it: "your interest in the Software Engineering
+ * Intern" and "your interest in and for applying to the Forward Deployed Engineer" become the title alone.
+ */
+export function cleanRole(s: string): string {
+  return tidy(s.replace(/^(?:\s*(?:your|our|the)?\s*(?:interest|application|applying|applied|candidacy)(?:\s+(?:in|to|for|with))?(?:\s+and(?:\s+for)?)?\s+)+(?:the\s+|our\s+|this\s+)?/i, ""));
+}
+
 const ROLE_WORDS = /intern|engineer|developer|analyst|scientist|program|co-?op|associate|graduate|sde|swe|software|research|product|design|data/i;
 
 /** The role an email names, or null. Only a phrase that looks like a job title counts. */
@@ -117,7 +134,7 @@ export function roleOf(m: Pick<Mail, "subject" | "snippet">, company: string | n
     for (const text of [m.subject, m.snippet]) {
       const hit = re.exec(text)?.[1];
       if (!hit) continue;
-      let role = tidy(hit.replace(/^(?:(?:applying|applied|application|your application|interest)\s+(?:to|for|in)\s+)+(?:the\s+|our\s+)?/i, ""));
+      let role = cleanRole(hit);
       if (company) role = tidy(role.replace(new RegExp(`\\b(?:at|with)?\\s*${escape(company)}\\b`, "i"), ""));
       if (role.length >= 3 && ROLE_WORDS.test(role) && role.split(" ").length <= 14) return role;
     }
@@ -200,6 +217,11 @@ export function decide(m: Mail, apps: Known[]): Decision {
     return { action: "review", kind: null, company, role, candidates, reason: "it mentions a company you applied to, but not what happened" };
   }
   if (kind === "unclear") return { action: "review", kind: null, company, role, candidates, reason: "it reads as more than one thing (for example an interview and a rejection)" };
+  // Thanks for the application, written back in a conversation: someone replying, not a receipt, and never a new application.
+  if (kind === "confirmation" && isReply(m)) {
+    if (candidates.length === 1 && candidates[0]) return { action: "update", kind: "recruiter", app: candidates[0] };
+    return { action: "review", kind: "recruiter", company, role, candidates, reason: "a reply in a conversation; which application is it about?" };
+  }
 
   if (kind === "confirmation") {
     if (!company) return { action: "review", kind, company, role, candidates, reason: "an application confirmation, but the company is not named" };
@@ -290,7 +312,7 @@ export function kindFrom(x: Pick<Extraction, "classification" | "interview_round
 /** "Amazon.jobs", "IBM Careers", "Microsoft Recruiting", "Google Careers Team" → the employer's own name. */
 export function canonicalCompany(name: string): string {
   const bare = name.replace(/\.(jobs|careers|com|io|ai|co)\b/gi, " ").replace(NAME_NOISE, " ").replace(/@.*/, "");
-  return tidy(bare) || tidy(name);
+  return bareCompany(bare) || tidy(name);
 }
 
 /** A job title as it is compared: no season, year, requisition number or filler, "internship" as "intern", "engineering" as "engineer". */
@@ -341,7 +363,9 @@ const MAYBE = 0.5;
  * @param threadApp the application that already holds an email from the same Gmail thread, if any
  */
 export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Known | null, sure: number): Decision {
-  const kind = kindFrom(x);
+  const read = kindFrom(x);
+  // A receipt does not arrive as "Re:": that is a person writing back, whatever words of thanks it uses.
+  const kind = read === "confirmation" && isReply(m) ? "recruiter" : read;
   if (!kind) return { action: "ignore", reason: "not about an application of yours" };
   const company = x.company ? canonicalCompany(x.company) : null;
   const role = x.job_title ? tidy(x.job_title) : null;
@@ -377,6 +401,8 @@ export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Know
     // The one application there whose role no email had named yet: this is its name.
     const blank = open.filter((a) => a.role === UNNAMED);
     if (blank.length === 1 && blank[0]) return { action: "update", kind, app: blank[0], rename: role };
+    // A recruiter, or anyone replying in a conversation, is not an application, even when a role is named.
+    if (kind === "recruiter" || isReply(m)) return review(`no ${role} application at ${company} is on file; a recruiter writing is not an application`, at);
     // A named company and role with nothing like it on file: an application Lookly had not seen yet.
     return { action: "create", kind, company, role, jobId, appliedAt: x.application_date ?? (kind === "confirmation" ? new Date(m.receivedAt).toISOString().slice(0, 10) : null) };
   }
@@ -385,7 +411,7 @@ export function reconcile(x: Extraction, m: Mail, apps: Known[], threadApp: Know
   if (open.length === 1 && open[0]) return { action: "update", kind, app: open[0] };
   if (open.length > 1) return review(`you have ${open.length} applications at ${company} and the email does not say which`, open);
   // News from an employer with nothing on file is an application Lookly had not seen, even with the role unnamed.
-  // A recruiter writing first is not an application.
-  if (kind === "recruiter") return review(`no application to ${company} is on file and the email does not name the role`, []);
+  // A recruiter writing first is not an application, and nor is a reply in a conversation.
+  if (kind === "recruiter" || isReply(m)) return review(`no application to ${company} is on file and the email does not name the role`, []);
   return { action: "create", kind, company, role: UNNAMED, jobId, appliedAt: x.application_date ?? (kind === "confirmation" ? new Date(m.receivedAt).toISOString().slice(0, 10) : null) };
 }

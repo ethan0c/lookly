@@ -29,6 +29,8 @@ export function readRefusal(status: number, body: string): string {
     return "The Gmail API is not enabled in the Google Cloud project that owns this OAuth client. Enable it (APIs & Services, Library, Gmail API), wait a few minutes, then sync again.";
   if (/insufficient.*(scope|permission)|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(body))
     return "Lookly was not given permission to read Gmail. Disconnect Gmail in Settings and connect again, and leave the \"Read your email\" box ticked on Google's screen.";
+  if (/quota exceeded|rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED/i.test(body))
+    return "Gmail is limiting how fast Lookly can read this mailbox (a per-minute limit for each person). Everything read so far is saved. Sync again in a few minutes and it carries on from there.";
   const why = /"message":\s*"([^"]+)"/.exec(body)?.[1];
   return `Gmail answered ${status} for a read${why ? `: ${why}` : "."}`;
 }

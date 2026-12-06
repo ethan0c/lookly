@@ -67,6 +67,12 @@ export type Listed = Application & {
   events: number;
   assessment_at: string | null;
   interview_at: string | null;
+  /** When the invitation arrived, and the date the email itself gave for the deadline or the interview (null when it gave none). */
+  assessment_invited: string | null;
+  assessment_due: string | null;
+  interview_invited: string | null;
+  interview_on: string | null;
+  offer_due: string | null;
   rejection_at: string | null;
   /** The first email that said anything beyond a receipt. */
   first_reply: string | null;
@@ -115,6 +121,11 @@ export async function listApplications(): Promise<Listed[]> {
             (SELECT COUNT(*)::int FROM events e WHERE e.application_id = a.id) AS events,
             ${at("assessment_at", "MIN", ["assessment", "assessment_done"])},
             ${at("interview_at", "MAX", ["interview", "interview_scheduled", "interview_rescheduled", "interview_done", "final_round"])},
+            ${at("assessment_invited", "MIN", ["assessment"], "e.at")},
+            ${at("assessment_due", "MAX", ["assessment", "assessment_reminder"], "e.occurs_at")},
+            ${at("interview_invited", "MAX", ["interview", "interview_scheduled", "interview_rescheduled", "final_round"], "e.at")},
+            ${at("interview_on", "MAX", ["interview", "interview_scheduled", "interview_rescheduled", "final_round"], "e.occurs_at")},
+            ${at("offer_due", "MAX", ["offer"], "e.occurs_at")},
             ${at("rejection_at", "MAX", ["rejection"], "e.at")},
             ${at("first_reply", "MIN", TELLING, "e.at")},
             (SELECT e.gmail_id FROM events e WHERE e.application_id = a.id AND e.gmail_id IS NOT NULL ORDER BY e.at DESC LIMIT 1) AS last_gmail

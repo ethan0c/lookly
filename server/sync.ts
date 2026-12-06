@@ -9,10 +9,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { AI, GMAIL, SYNC } from "./config.js";
 import { aiEnabled, extract } from "./ai.js";
-import { decide, noise, reconcile, UNNAMED, type Extraction, type Mail } from "./classify.js";
-import { claimLock, getSetting, one, q, releaseLock, setSetting, tx, type InboxItem } from "./db.js";
+import { bareCompany, cleanRole, decide, isReply, noise, reconcile, UNNAMED, type Extraction, type Mail } from "./classify.js";
+import { claimLock, getSetting, one, q, releaseLock, renewLock, setSetting, tx, type InboxItem } from "./db.js";
 import { client, connection, type MailClient } from "./gmail.js";
-import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, saveInbox, seenMail, sweepExpired, threadApplication } from "./tracker.js";
+import { createApplication, enrich, extraOf, known, mergeDuplicates, recordMail, restand, saveInbox, seenMail, sweepExpired, threadApplication } from "./tracker.js";
 
 const TERMS = ["application", "applying", "applied", "interview", "assessment", "candidate", "candidacy", "internship", "recruiting", "recruiter", '"your interest"', "offer", '"next steps"', "hackerrank", "codesignal", '"thank you for applying"', '"thanks for applying"', '"your submission"'];
 
@@ -40,7 +40,8 @@ export function syncQuery(since: Date, pass: Pass = PASSES[0], until: Date | nul
   // Gmail interprets date strings at midnight Pacific time. Epoch seconds preserve the exact cutoff.
   const from = since.getTime() > 0 ? `after:${Math.floor(since.getTime() / 1000)} ` : "";
   const to = until ? `before:${Math.floor(until.getTime() / 1000)} ` : "";
-  return `${from}${to}${pass.narrow ? `${pass.narrow} ` : ""}-in:chats -from:reddit.com -from:redditmail.com (${pass.terms.map(quoted).join(" OR ")})`;
+  // -from:me: the person's own follow-ups are not news about an application. Replies to them still match.
+  return `${from}${to}${pass.narrow ? `${pass.narrow} ` : ""}-in:chats -from:me -from:reddit.com -from:redditmail.com (${pass.terms.map(quoted).join(" OR ")})`;
 }
 
 /**
@@ -71,6 +72,9 @@ export async function isSyncing(): Promise<boolean> {
 export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", given?: MailClient, mode: "sync" | "verify" = "sync"): Promise<SyncResult> {
   const lock = await claimLock("sync");
   if (!lock) throw new Error("A sync is already running. Try again in a few minutes.");
+  // The lock is short so a run that dies frees it soon; a run that is still working keeps renewing it.
+  const beat = setInterval(() => void renewLock("sync", lock).catch(() => {}), SYNC.lockMs / 3);
+  await closeInterrupted();
   const started = Date.now();
   const useAi = aiEnabled() && !given;
   const range = await scanRange();
@@ -81,7 +85,9 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
   try {
     const mail = given ?? (await client());
     if (!mail) throw new Error("Gmail is not connected. Connect it in Settings.");
+    const self = mail.email.toLowerCase();
     await prunePendingInbox();
+    await repairRecords(self);
     const last = await getSetting<string | null>("lastGoodSync", null);
     // A checkpoint saved under another range must not skip the backfill of this one.
     const window = range.to ? `${range.from}-${range.to}` : String(range.from);
@@ -115,9 +121,10 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
         break;
       }
       const batch = (await Promise.all(ids.slice(i, i + step).map((id) => mail.brief(id)))).filter((m) => m.receivedAt >= range.from && (!range.to || m.receivedAt < range.to));
-      const read = await Promise.all(batch.map((m) => (useAi && !noise(m) ? readWithAi(mail, m) : Promise.resolve<Read>({ m }))));
+      const mine = (m: Mail) => m.from.toLowerCase() === self;
+      const read = await Promise.all(batch.map((m) => (useAi && !noise(m) && !mine(m) ? readWithAi(mail, m) : Promise.resolve<Read>({ m }))));
       for (const r of read.sort((a, b) => a.m.receivedAt - b.m.receivedAt)) {
-        await place(r.m, out, r);
+        await place(r.m, out, { ...r, mine: mine(r.m) });
         out.scanned++;
       }
     }
@@ -134,6 +141,32 @@ export async function sync(trigger: "schedule" | "manual" | "cli" | "cron", give
     await finish(run?.id, out, found, passes, err instanceof Error ? err.message : String(err));
     throw err;
   } finally {
+    clearInterval(beat);
+    await releaseLock("sync", lock);
+  }
+}
+
+const INTERRUPTED = "Stopped part way: Lookly was restarted, or the run was cut off. Everything read before that is saved, and the next sync carries on.";
+
+/** Runs left without an end (the process stopped mid-read) are closed, so they are not shown as still reading. Called with the sync lock held. */
+async function closeInterrupted(): Promise<void> {
+  await q("UPDATE sync_runs SET finished_at = ?, error = COALESCE(error, ?) WHERE finished_at IS NULL", [new Date().toISOString(), INTERRUPTED]);
+}
+
+/**
+ * What Lookly does when it starts on the Mac. With its own database nothing else can be reading the
+ * mailbox, so a sync lock the last process left behind is stale and is cleared at once. With a shared
+ * database the hosted app may be mid-run, so the lock is only taken the ordinary way. Holding it, no
+ * run can be going on: any run with no end is closed, and the record is checked against today's rules.
+ */
+export async function recoverAfterRestart(ownDatabase: boolean, self: string | null): Promise<Awaited<ReturnType<typeof repairRecords>> | null> {
+  if (ownDatabase) await q("DELETE FROM settings WHERE key = 'lock:sync'");
+  const lock = await claimLock("sync");
+  if (!lock) return null;
+  try {
+    await closeInterrupted();
+    return await repairRecords(self);
+  } finally {
     await releaseLock("sync", lock);
   }
 }
@@ -146,8 +179,10 @@ type Read = { m: Mail; x?: Extraction; failed?: boolean };
 
 /** Fetches the body and has the AI reader extract it. A failure is not fatal: the rules file the email and the failure is counted. */
 async function readWithAi(mail: MailClient, m: Mail): Promise<Read> {
+  // A refusal from Gmail is not the AI reader's failure: it stops the run, and the email is read next time
+  // (it is not marked seen), instead of being filed by the rules from its subject alone.
+  const full = await mail.brief(m.id, true);
   try {
-    const full = await mail.brief(m.id, true);
     return { m: full, x: await extract(full) };
   } catch (err) {
     // A rejected key or a missing permission fails every email the same way: stop the run and say so, instead of filing the whole mailbox by the rules.
@@ -227,12 +262,12 @@ export async function prunePendingInbox(): Promise<number> {
 }
 
 /** Decides one email and writes the outcome, in one transaction. With the AI reader's extraction, reconcile() decides; without, the rules do. */
-export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; failed?: boolean } = {}): Promise<void> {
+export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; failed?: boolean; mine?: boolean } = {}): Promise<void> {
   const x = read.x;
   if (read.failed) out.failures++;
   await tx(async (d) => {
     const apps = await known(d);
-    const dec = x ? reconcile(x, m, apps, await threadApplication(m.threadId, d), AI.sure) : decide(m, apps);
+    const dec: ReturnType<typeof decide> = read.mine ? { action: "ignore", reason: "sent by you" } : x ? reconcile(x, m, apps, await threadApplication(m.threadId, d), AI.sure) : decide(m, apps);
     const received = new Date(m.receivedAt).toISOString();
     const base = { gmail_id: m.id, sender: m.from, sender_name: m.fromName, subject: m.subject, snippet: m.snippet, received_at: received, thread_id: m.threadId ?? null, ai: x ? 1 : read.failed ? -1 : 0, confidence: x?.confidence ?? null, evidence: x?.evidence ?? null };
     const extra = x ? extraOf(x) : {};
@@ -257,6 +292,59 @@ export async function place(m: Mail, out: SyncResult, read: { x?: Extraction; fa
     }
     out.pending++;
     await saveInbox({ ...base, kind: dec.kind, company: dec.company, role: dec.role, application_id: dec.candidates.length === 1 ? (dec.candidates[0]?.id ?? null) : null, state: "pending", reason: dec.reason }, d);
+  });
+}
+
+/**
+ * Puts right what earlier, looser rules filed, using today's rules on what is already on the record:
+ * - the person's own mail, and notices the rules now recognise as not about a job (bank payments,
+ *   shopping, social and Reddit notifications, job alerts), come off the applications they were on;
+ * - a "receipt" that is really a reply in a conversation becomes what it is, a recruiter writing;
+ * - roles caught with the sentence around them ("your interest in the …") and companies with a stray
+ *   "at" are trimmed to the name;
+ * - an application read from email that is left with no event at all is removed.
+ * Statuses are recomputed for every application touched. What the person set by hand stays.
+ */
+export async function repairRecords(self: string | null): Promise<{ unfiled: number; relabelled: number; renamed: number; removed: number }> {
+  return tx(async (d) => {
+    const touched = new Set<number>();
+    let unfiled = 0;
+    const filed = await d.query<InboxItem & { event_id: number; app: number }>(
+      "SELECT i.*, e.id AS event_id, e.application_id AS app FROM events e JOIN inbox i ON i.gmail_id = e.gmail_id WHERE e.gmail_id IS NOT NULL",
+    );
+    for (const f of filed) {
+      const m: Mail = { id: f.gmail_id, from: f.sender, fromName: f.sender_name, subject: f.subject, snippet: f.snippet, receivedAt: Date.parse(f.received_at) };
+      const why = self && f.sender.toLowerCase() === self ? "sent by you" : noise(m);
+      // "No job context" judges subject and preview alone, which is too little to take a filed email back.
+      if (!why || why === "no job application context") continue;
+      await d.query("DELETE FROM events WHERE id = ?", [f.event_id]);
+      await d.query("UPDATE inbox SET state = 'ignored', kind = NULL, company = NULL, role = NULL, application_id = NULL, subject = '', snippet = '', evidence = NULL, reason = ? WHERE gmail_id = ?", [why, f.gmail_id]);
+      touched.add(f.app);
+      unfiled++;
+    }
+    let relabelled = 0;
+    for (const e of await d.query<{ id: number; application_id: number; subject: string | null; gmail_id: string }>("SELECT id, application_id, subject, gmail_id FROM events WHERE kind = 'confirmation' AND gmail_id IS NOT NULL")) {
+      if (!isReply({ subject: e.subject ?? "" })) continue;
+      await d.query("UPDATE events SET kind = 'recruiter' WHERE id = ?", [e.id]);
+      await d.query("UPDATE inbox SET kind = 'recruiter' WHERE gmail_id = ? AND kind = 'confirmation'", [e.gmail_id]);
+      touched.add(e.application_id);
+      relabelled++;
+    }
+    let renamed = 0;
+    for (const a of await d.query<{ id: number; company: string; role: string }>("SELECT id, company, role FROM applications")) {
+      const role = a.role === UNNAMED ? a.role : cleanRole(a.role);
+      const company = bareCompany(a.company);
+      if ((role === a.role || role.length < 3) && (company === a.company || company.length < 2)) continue;
+      await d.query("UPDATE applications SET role = ?, company = ? WHERE id = ?", [role.length >= 3 ? role : a.role, company.length >= 2 ? company : a.company, a.id]);
+      renamed++;
+    }
+    let removed = 0;
+    for (const id of touched) {
+      const left = await d.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM events WHERE application_id = ?", [id]);
+      if (!left[0]?.n && (await d.query("DELETE FROM applications WHERE id = ? AND source = 'email' RETURNING id", [id])).length) removed++;
+      else await restand(id, d);
+    }
+    return { unfiled, relabelled, renamed, removed };
   });
 }
 

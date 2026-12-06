@@ -8,7 +8,8 @@ import path from "node:path";
 import { DATABASE_URL, ROOT, SERVER } from "./config.js";
 import { db } from "./db.js";
 import { handle } from "./app.js";
-import { startScheduler } from "./sync.js";
+import { recoverAfterRestart, startScheduler } from "./sync.js";
+import { connection } from "./gmail.js";
 
 const DIST = path.join(ROOT, "web", "dist");
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json" };
@@ -28,6 +29,14 @@ const server = createServer(async (req, res) => {
 });
 
 await db();
+// What a stopped process left behind (a sync lock, a run with no end) is cleared, and the record is
+// checked against today's rules. See recoverAfterRestart for why a shared database is handled gently.
+try {
+  const fixed = await recoverAfterRestart(!DATABASE_URL, (await connection())?.email.toLowerCase() ?? null);
+  if (fixed && fixed.unfiled + fixed.relabelled + fixed.renamed + fixed.removed) console.log(`record repair: ${fixed.unfiled} emails taken off applications, ${fixed.relabelled} replies relabelled, ${fixed.renamed} names tidied, ${fixed.removed} empty applications removed`);
+} catch (e) {
+  console.error(`start-up check: ${(e as Error).message}`);
+}
 server.listen(SERVER.port, SERVER.host, () => {
   console.log(`Lookly is running at http://localhost:${SERVER.port}${DATABASE_URL ? " (shared database)" : ""}`);
   // With a shared database the hosted app's cron does the daily run; your Mac runs it only when it keeps its own data.
