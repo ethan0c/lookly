@@ -2708,6 +2708,78 @@ table.t {
   background: var(--tint-soft);
   color: var(--accent);
 }
+.pay-value {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pay-tag.offer {
+  background: var(--ink);
+  color: var(--ink-text);
+}
+/* Better than the person's offer, once living costs and perks are counted: green, over any projection colour. */
+.pay-better,
+[data-theme="dark"] .pay-better {
+  color: var(--better);
+  font-weight: 500;
+}
+.pay-tag.better {
+  background: var(--good-bg);
+  color: var(--better);
+}
+:root {
+  --better: #15803d;
+}
+[data-theme="dark"] {
+  --better: #86e0a0;
+}
+/* The whole row of a figure that beats the offer carries a quiet green edge. */
+tr.row-better > td:first-child {
+  box-shadow: inset 3px 0 0 var(--better);
+}
+tr.row-offer > td {
+  background: color-mix(in srgb, var(--tint-soft) 60%, transparent);
+}
+.keep {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.keep small {
+  font-size: 11.5px;
+}
+.offer-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 20px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: var(--good-bg);
+  border: 1px solid var(--good-line);
+  color: var(--good-text);
+  font-size: 13.5px;
+}
+.offer-strip.none {
+  background: var(--surface-2);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.perk {
+  display: inline-block;
+  font-size: 11px;
+  padding: 1px 7px;
+  margin: 1px 3px 1px 0;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  white-space: nowrap;
+}
 .pay-link {
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);

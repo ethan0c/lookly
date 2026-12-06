@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
-import { ExternalLink, Plus, Search, Trash2 } from "../icons";
-import { api, useData, type CompData, type Compensation, type Employment } from "../api";
-import { fmtDate, SkelTable, TYPE_LABEL, useToast } from "../ui";
+import { ExternalLink, Plus, Search, Star, Trash2 } from "../icons";
+import { api, useData, type CompData, type Compensation, type Employment, type Housing, type Offer } from "../api";
+import { fmtDate, fmtGap, keepTitle, SkelTable, TYPE_LABEL, useToast } from "../ui";
 
 const usd = (n: number | null, c = "USD") => (n === null ? <span className="faint">—</span> : `${c === "USD" ? "$" : `${c} `}${Math.round(n * 100) / 100 >= 1000 ? Math.round(n).toLocaleString() : Math.round(n * 100) / 100}`);
 const TYPES: Employment[] = ["internship", "full_time", "contract"];
@@ -23,7 +23,71 @@ function Headline({ c, value }: { c: Compensation; value: number | null }) {
     </span>
   );
 }
-const BLANK = { company: "", role: "", employment_type: "internship" as Employment, hourly: "", base: "", stock: "", bonus: "", total: "", year: "", location: "", source_url: "", source_name: "", confidence: "medium" };
+/**
+ * What a figure leaves after rent and everyday spending where the job is, perks counted. Green, with
+ * the gap, when it beats the person's best offer of the same kind.
+ */
+function Kept({ c }: { c: Compensation }) {
+  const k = c.keep;
+  if (!k) return <span className="faint">—</span>;
+  const better = (c.vs ?? 0) > 0;
+  const text = k.unit === "hour" ? `$${k.amount.toFixed(2)}` : `$${Math.round(k.amount / 1000)}k`;
+  return (
+    <span className="keep" title={keepTitle(k, c.vs)}>
+      <span className={better ? "pay-better" : c.offer ? "" : "muted"}>
+        {text}
+        {k.unit === "hour" ? "/hr" : "/yr"}
+      </span>
+      <small className={better ? "pay-better" : "faint"}>{c.vs === null ? (k.known ? k.place : "US average") : `${fmtGap(c.vs, k.unit)} vs offer`}</small>
+    </span>
+  );
+}
+
+/** Perks on file, in a few words each. */
+function Perks({ c }: { c: Compensation }) {
+  const list = [
+    c.housing === "provided" && "Housing provided",
+    c.housing === "home" && "Living at home",
+    c.housing === "stipend" && c.housing_value && `$${Math.round(c.housing_value).toLocaleString()} housing`,
+    c.housing === "none" && "No housing",
+    c.signing && `$${Math.round(c.signing).toLocaleString()} signing`,
+    c.perks,
+  ].filter(Boolean) as string[];
+  if (!list.length) return <span className="faint">Not known</span>;
+  return (
+    <span>
+      {list.map((p) => (
+        <span key={p} className="perk" title={p}>
+          {p.length > 28 ? `${p.slice(0, 27)}…` : p}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** The offer everything is measured against, or how to set one. */
+function OfferStrip({ offers }: { offers: Partial<Record<Employment, Offer>> | undefined }) {
+  const list = Object.entries(offers ?? {}) as [Employment, Offer][];
+  if (!list.length)
+    return (
+      <div className="offer-strip none">
+        Add an offer made to you (tick "This is an offer made to me") to see, in green, every figure that would leave you more once rent, everyday costs and perks in each city are counted.
+      </div>
+    );
+  return (
+    <div className="offer-strip">
+      {list.map(([type, o]) => (
+        <span key={type} title={keepTitle(o.keep, null)}>
+          Your {TYPE_LABEL[type].toLowerCase()} offer: <b>{o.company}</b>, {o.keep.unit === "hour" ? `$${o.amount}/hr` : `$${Math.round(o.amount / 1000)}k/yr`}, leaves about{" "}
+          <b>{o.keep.unit === "hour" ? `$${o.keep.amount.toFixed(2)}/hr` : `$${Math.round(o.keep.amount / 1000)}k/yr`}</b> after living in {o.keep.place}.
+        </span>
+      ))}
+      <span>Green figures would leave you more.</span>
+    </div>
+  );
+}
+
+const BLANK = { company: "", role: "", employment_type: "internship" as Employment, hourly: "", base: "", stock: "", bonus: "", total: "", year: "", location: "", source_url: "", source_name: "", confidence: "medium", offer: false, housing: "" as Housing | "", housing_value: "", signing: "", perks: "" };
 
 /**
  * Historical pay by company. Internships (hourly), full-time roles (yearly) and contract roles are kept
@@ -46,14 +110,16 @@ export function PayPage() {
       else next.delete(key);
       return next;
     });
-  const set = (k: keyof typeof BLANK, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof typeof BLANK, v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
+  // Highest pay first, or most left after living costs.
+  const [order, setOrder] = useState<"pay" | "keep">("pay");
   const num = (s: string) => (s.trim() && Number.isFinite(Number(s)) ? Number(s) : null);
 
   const save = async () => {
     try {
       await api("/api/compensation", {
         method: "POST",
-        body: { company: form.company, role: form.role || null, employment_type: form.employment_type, hourly: num(form.hourly), base: num(form.base), stock: num(form.stock), bonus: num(form.bonus), total: num(form.total), year: num(form.year), location: form.location || null, source_url: form.source_url || null, source_name: form.source_name || null, confidence: form.confidence },
+        body: { company: form.company, role: form.role || null, employment_type: form.employment_type, hourly: num(form.hourly), base: num(form.base), stock: num(form.stock), bonus: num(form.bonus), total: num(form.total), year: num(form.year), location: form.location || null, source_url: form.source_url || null, source_name: form.source_name || null, confidence: form.offer ? "high" : form.confidence, offer: form.offer, housing: form.housing || null, housing_value: form.housing === "stipend" ? num(form.housing_value) : null, signing: num(form.signing), perks: form.perks || null },
       });
       toast("Saved");
       setForm(BLANK);
@@ -118,6 +184,15 @@ export function PayPage() {
     void reload();
   };
 
+  const markOffer = async (c: Compensation) => {
+    try {
+      await api(`/api/compensation/${c.id}`, { method: "PATCH", body: { offer: !c.offer } });
+      void reload();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
   const remove = async (c: Compensation) => {
     if (!confirm(`Remove this ${c.company} figure?`)) return;
     await api(`/api/compensation/${c.id}`, { method: "DELETE" });
@@ -131,9 +206,17 @@ export function PayPage() {
       <div className="page-head">
         <div>
           <div className="page-title">Pay</div>
-          <div className="page-sub">What the companies you applied to have historically paid. Estimates with their sources, never an offer made to you.</div>
+          <div className="page-sub">What the companies you applied to have historically paid, with their sources, and what each would leave you after rent and everyday costs in its city.</div>
         </div>
         <div className="page-actions">
+          <div className="seg" role="group" aria-label="Order">
+            <button className={order === "pay" ? "on" : ""} onClick={() => setOrder("pay")}>
+              By pay
+            </button>
+            <button className={order === "keep" ? "on" : ""} onClick={() => setOrder("keep")}>
+              By what you keep
+            </button>
+          </div>
           <button className="btn primary" onClick={() => setAdding(!adding)}>
             <Plus /> Add a figure
           </button>
@@ -167,7 +250,20 @@ export function PayPage() {
               ) : (
                 <Field label="Hourly pay" value={form.hourly} on={(v) => set("hourly", v)} />
               )}
-              <Field label="Location" value={form.location} on={(v) => set("location", v)} />
+              <Field label="Location" value={form.location} on={(v) => set("location", v)} hint="City, ST: used for living costs" />
+              <div className="field">
+                <label htmlFor="p-housing">Housing</label>
+                <select id="p-housing" className="select" value={form.housing} onChange={(e) => set("housing", e.target.value)}>
+                  <option value="">Not known</option>
+                  <option value="provided">Provided by the company</option>
+                  <option value="stipend">A housing stipend</option>
+                  <option value="none">None: you pay rent</option>
+                  <option value="home">You would live at home</option>
+                </select>
+              </div>
+              {form.housing === "stipend" && <Field label="Stipend for the whole summer" value={form.housing_value} on={(v) => set("housing_value", v)} />}
+              <Field label="Signing or relocation bonus" value={form.signing} on={(v) => set("signing", v)} />
+              <Field label="Other perks" value={form.perks} on={(v) => set("perks", v)} hint="Meals, transit, return offer…" />
               <Field label="Source name" value={form.source_name} on={(v) => set("source_name", v)} hint="Levels.fyi, the job posting…" />
               <div className="field wide">
                 <label htmlFor="p-url">Source link</label>
@@ -175,6 +271,10 @@ export function PayPage() {
               </div>
             </div>
             <div className="row" style={{ marginTop: 12, justifyContent: "flex-end" }}>
+              <label className="row" style={{ gap: 8, marginRight: "auto", fontSize: 13.5, cursor: "pointer" }}>
+                <input type="checkbox" className="check" checked={form.offer} onChange={(e) => set("offer", e.target.checked)} />
+                This is an offer made to me
+              </label>
               <button className="btn" onClick={() => setAdding(false)}>
                 Cancel
               </button>
@@ -186,15 +286,18 @@ export function PayPage() {
         </div>
       )}
 
+      {data && <OfferStrip offers={data.offers} />}
+
       {TYPES.map((type) => {
-        const rows = (data?.rows ?? []).filter((r) => r.employment_type === type).sort((x, y) => (type === "full_time" ? (y.total ?? y.base ?? 0) - (x.total ?? x.base ?? 0) : (y.hourly ?? 0) - (x.hourly ?? 0)));
+        const pay = (c: Compensation) => (type === "full_time" ? (c.total ?? c.base ?? 0) : (c.hourly ?? 0));
+        const rows = (data?.rows ?? []).filter((r) => r.employment_type === type).sort((x, y) => (order === "keep" ? (y.keep?.amount ?? -Infinity) - (x.keep?.amount ?? -Infinity) : pay(y) - pay(x)));
         if (type === "contract" && !rows.length) return null;
         return (
           <div key={type} className="card" style={{ marginBottom: 16 }}>
             <div className="card-head">
               <div>
                 <div className="card-title">{type === "internship" ? "Internships, by hourly pay" : type === "full_time" ? "Full-time roles, by yearly total" : "Contract roles, by hourly pay"}</div>
-                <div className="card-sub">Highest first</div>
+                <div className="card-sub">{order === "keep" ? "Most left after living costs first" : "Highest first"}</div>
               </div>
             </div>
             <div className="table-wrap">
@@ -213,6 +316,8 @@ export function PayPage() {
                     ) : (
                       <th>Hourly</th>
                     )}
+                    <th title="Pay plus perks, less rent and everyday spending in the city, over a 12-week summer (or a year for full-time). Taxes not counted.">After living costs</th>
+                    <th>Perks</th>
                     <th>Year</th>
                     <th>Location</th>
                     <th>Source</th>
@@ -222,11 +327,16 @@ export function PayPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [120, 130, 60, 60, 60, 64, 36, 80, 90, 60, 60, 20] : [120, 130, 56, 36, 80, 90, 60, 60, 20]} />}
+                  {!data && <SkelTable rows={4} cols={type === "full_time" ? [120, 130, 60, 60, 60, 64, 64, 80, 36, 80, 90, 60, 60, 20] : [120, 130, 56, 64, 80, 36, 80, 90, 60, 60, 20]} />}
                   {rows.map((c) => (
-                    <tr key={c.id} style={{ cursor: "default" }}>
+                    <tr key={c.id} style={{ cursor: "default" }} className={(c.vs ?? 0) > 0 ? "row-better" : c.offer ? "row-offer" : ""}>
                       <td>
                         <b>{c.company}</b>
+                        {c.offer ? (
+                          <div>
+                            <span className="pay-tag offer">your offer</span>
+                          </div>
+                        ) : null}
                       </td>
                       <td className="muted">{[c.role, c.level].filter(Boolean).join(" · ") || <span className="faint">—</span>}</td>
                       {type === "full_time" ? (
@@ -243,6 +353,12 @@ export function PayPage() {
                           <Headline c={c} value={c.hourly} />
                         </td>
                       )}
+                      <td className="num">
+                        <Kept c={c} />
+                      </td>
+                      <td style={{ maxWidth: 180 }}>
+                        <Perks c={c} />
+                      </td>
                       <td className="num muted">{c.year ?? <span className="faint">—</span>}</td>
                       <td className="muted">{c.location ?? <span className="faint">—</span>}</td>
                       <td>
@@ -262,15 +378,20 @@ export function PayPage() {
                       </td>
                       <td className="num muted">{fmtDate(c.retrieved_at)}</td>
                       <td>
-                        <button className="btn sm icon ghost" aria-label={`Remove ${c.company}`} onClick={() => remove(c)}>
-                          <Trash2 />
-                        </button>
+                        <span className="row" style={{ gap: 2, justifyContent: "flex-end" }}>
+                          <button className={`btn sm icon ghost${c.offer ? " on" : ""}`} aria-label={c.offer ? `${c.company} is not my offer` : `Mark ${c.company} as my offer`} title={c.offer ? "Your offer. Click to unmark." : "Mark as an offer made to me"} onClick={() => markOffer(c)}>
+                            <Star fill={c.offer ? "currentColor" : "none"} />
+                          </button>
+                          <button className="btn sm icon ghost" aria-label={`Remove ${c.company}`} onClick={() => remove(c)}>
+                            <Trash2 />
+                          </button>
+                        </span>
                       </td>
                     </tr>
                   ))}
                   {data && !rows.length && (
                     <tr style={{ cursor: "default" }}>
-                      <td colSpan={12} className="faint">
+                      <td colSpan={14} className="faint">
                         No figures yet.
                       </td>
                     </tr>

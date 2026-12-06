@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { CalendarCheck, CircleCheck, CircleX, ClipboardCheck, ClipboardList, FileCheck2, GitMerge, Mail, MessageSquare, PenLine, Send, Sparkles, StickyNote, Trophy, UserRound, Video, type Icon } from "./icons";
-import type { Employment, Pay, Stage, Status } from "./api";
+import type { Employment, Keep, Pay, Stage, Status } from "./api";
 import { CoLogo } from "./art";
 import { sound } from "./sound";
 
@@ -40,27 +40,46 @@ export function fmtPay(p: Pay | null | undefined): string {
   const n = p.unit === "year" && p.amount >= 1000 ? `${Math.round(p.amount / 1000)}k` : String(Math.round(p.amount * 100) / 100);
   return `${p.currency === "USD" ? "$" : `${p.currency} `}${n}${p.unit === "hour" ? "/hr" : "/yr"}`;
 }
+/** A difference in what two figures leave, as "+$4.10/hr" or "−$3k/yr". */
+export function fmtGap(n: number, unit: "hour" | "year"): string {
+  const sign = n > 0 ? "+" : n < 0 ? "−" : "";
+  const a = Math.abs(n);
+  return `${sign}$${unit === "year" ? `${Math.round(a / 1000)}k/yr` : `${a.toFixed(2)}/hr`}`;
+}
+
+/** The hover text on what a figure leaves after living costs, and how it compares with the person's offer. */
+export function keepTitle(keep: Keep | null | undefined, vs: number | null | undefined): string {
+  if (!keep) return "";
+  const gap = vs === null || vs === undefined ? "" : vs > 0 ? `\n\n${fmtGap(vs, keep.unit)} more than your offer leaves, after living costs.` : `\n\n${fmtGap(vs, keep.unit)} against your offer, after living costs.`;
+  return `After living in ${keep.place}: about $${keep.amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}${keep.unit === "hour" ? " an hour" : " a year"} is left.\n${keep.lines.join("\n")}${gap}`;
+}
+
 /**
  * A pay figure as it should read. A projection (the figure on file was old, undated or thin) is
  * written in the accent colour with "≈" and "projected", and says why on hover; a figure the person
- * entered is marked as theirs.
+ * entered is marked as theirs. A figure that leaves more than the person's offer, once rent, everyday
+ * spending and perks where the job is are counted, is green.
  */
 export function PayValue({ pay, link = true }: { pay: Pay | null | undefined; link?: boolean }) {
   if (!pay) return <span className="faint">Not available</span>;
   const text = fmtPay(pay);
   const from = pay.projected && pay.projected.from !== pay.amount ? ` (${fmtPay({ ...pay, amount: pay.projected.from })} on file${pay.year ? ` from ${pay.year}` : ""})` : "";
-  const title = pay.projected
-    ? `Projected for ${pay.projected.year}${from}. ${pay.projected.why} From ${pay.source_name ?? "the source on file"}. An estimate, not an offer.`
-    : pay.origin === "manual"
-      ? `Entered by you${pay.year ? ` for ${pay.year}` : ""}.`
-      : `Historical pay${pay.year ? ` for ${pay.year}` : ""}, from ${pay.source_name ?? "the source on file"}. Not an offer to you.`;
-  const body = pay.projected ? (
-    <span className="pay-projected">
-      ≈ {text}
-      <span className="pay-tag">projected</span>
+  const what = pay.offer
+    ? `Your offer${pay.year ? ` for ${pay.year}` : ""}.`
+    : pay.projected
+      ? `Projected for ${pay.projected.year}${from}. ${pay.projected.why} From ${pay.source_name ?? "the source on file"}. An estimate, not an offer.`
+      : pay.origin === "manual"
+        ? `Entered by you${pay.year ? ` for ${pay.year}` : ""}.`
+        : `Historical pay${pay.year ? ` for ${pay.year}` : ""}, from ${pay.source_name ?? "the source on file"}. Not an offer to you.`;
+  const title = `${what}${pay.keep ? `\n\n${keepTitle(pay.keep, pay.vs)}` : ""}`;
+  const better = (pay.vs ?? 0) > 0;
+  const body = (
+    <span className={`pay-value${pay.projected ? " pay-projected" : ""}${better ? " pay-better" : ""}`}>
+      {pay.projected ? "≈ " : ""}
+      {text}
+      {pay.offer ? <span className="pay-tag offer">your offer</span> : pay.projected ? <span className="pay-tag">projected</span> : null}
+      {better && <span className="pay-tag better">{fmtGap(pay.vs!, pay.keep!.unit)}</span>}
     </span>
-  ) : (
-    <span>{text}</span>
   );
   return (
     <span title={title}>

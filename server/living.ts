@@ -45,7 +45,7 @@ const PLACES: [RegExp, string, number | null, number, number][] = [
   [/long beach/i, "Long Beach, CA", 1800, 115.5, 173.0],
   [/los angeles|santa monica|culver city|playa vista|el segundo|pasadena|burbank|\bla\b,/i, "Los Angeles, CA", 2300, 115.5, 173.0],
   [/san diego/i, "San Diego, CA", 2200, 111.5, 185.8],
-  [/arlington,?\s*va|mclean|tysons|reston|herndon|vienna,?\s*va|alexandria/i, "Arlington, VA", 2390, 108.6, 151.3],
+  [/arlington,?\s*va|mclean|tysons|reston|herndon|vienna,?\s*va|alexandria|falls church/i, "Arlington, VA", 2390, 108.6, 151.3],
   [/washington,?\s*d\.?c|\bdc\b|bethesda|rockville/i, "Washington, DC", 2230, 108.6, 151.3],
   [/baltimore|columbia,?\s*md/i, "Baltimore, MD", 1230, 102.7, 116.9],
   [/miami/i, "Miami, FL", 2490, 111.8, 156.4],
@@ -86,6 +86,7 @@ const PLACES: [RegExp, string, number | null, number, number][] = [
   [/york,?\s*pa|hanover,?\s*pa/i, "York, PA", null, 96.6, 86.8],
   [/allentown|bethlehem,?\s*pa/i, "Allentown, PA", null, 98.4, 98.8],
   [/state college/i, "State College, PA", null, 93.2, 72.4],
+  [/holmdel|red bank|basking ridge|bridgewater,?\s*nj|morristown/i, "Central New Jersey", null, 112.5, 149.3],
   [/princeton|trenton/i, "Princeton, NJ", null, 102.1, 128.1],
   [/charlotte/i, "Charlotte, NC", 1410, 97.0, 97.0],
   [/durham|chapel hill/i, "Durham, NC", 1320, 96.6, 94.0],
@@ -110,7 +111,7 @@ const PLACES: [RegExp, string, number | null, number, number][] = [
   [/cleveland,?\s*oh|cleveland$/i, "Cleveland, OH", 1180, 93.0, 79.5],
   [/columbus,?\s*oh/i, "Columbus, OH", 1180, 94.5, 87.1],
   [/cincinnati/i, "Cincinnati, OH", 1050, 94.1, 83.8],
-  [/kansas city/i, "Kansas City, MO", 1150, 93.3, 88.1],
+  [/kansas city|overland park|leawood/i, "Kansas City, MO", 1150, 93.3, 88.1],
   [/st\.? louis/i, "St. Louis, MO", 990, 96.3, 80.3],
   [/indianapolis|carmel,?\s*in/i, "Indianapolis, IN", 1060, 94.6, 86.9],
   [/louisville/i, "Louisville, KY", 1070, 94.0, 81.1],
@@ -154,6 +155,8 @@ export type Keep = {
   /** The city used, or "US average" when the location is unknown. */
   place: string;
   known: boolean;
+  /** What is left over the whole summer (or year), in dollars. */
+  left: number;
   /** The sum, a line at a time, for the hover. */
   lines: string[];
 };
@@ -191,7 +194,7 @@ export function kept(pay: { amount: number; unit: "hour" | "year" }, location: s
     `Left: ${usd(left)}${summer ? `, or $${(left / SUMMER.hours).toFixed(2)} an hour` : " a year"}. Taxes are not counted.`,
   ];
   const amount = summer ? Math.round((left / SUMMER.hours) * 100) / 100 : Math.round(left / 100) * 100;
-  return { amount, unit: pay.unit, place: place?.name ?? "US average", known: !!place, lines };
+  return { amount, unit: pay.unit, place: place?.name ?? "US average", known: !!place, left: Math.round(left), lines };
 }
 
 /** The headline figure of a row: hourly for hourly kinds of work, the yearly total (or base) for full-time. */
