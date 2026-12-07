@@ -380,10 +380,10 @@ textarea {
 
 .top {
   position: sticky;
-  top: 12px;
+  top: 6px;
   z-index: 30;
   height: 68px;
-  margin: 12px 12px 0;
+  margin: 6px 12px 0;
   display: flex;
   align-items: center;
   gap: 28px;
@@ -673,7 +673,8 @@ textarea {
 
 .hero {
   position: relative;
-  margin: -80px 12px 0;
+  /* The card starts 8px below the top of the bar, so the bar covers its top edge. */
+  margin: -60px 12px 0;
   border-radius: var(--r-xl);
   overflow: hidden;
   color: #ffffff;
@@ -711,7 +712,7 @@ textarea {
   inset: 0;
   max-width: 1320px;
   margin: 0 auto;
-  padding: 148px 36px 0;
+  padding: 128px 36px 0;
 }
 .hero-title {
   font-family: var(--display);
@@ -2777,14 +2778,14 @@ table.t {
 @media (max-width: 760px) {
   .top {
     gap: 10px;
-    margin: 8px 8px 0;
+    margin: 4px 8px 0;
     padding: 0 8px 0 12px;
   }
   .hero {
-    margin: -76px 8px 0;
+    margin: -60px 8px 0;
   }
   .hero-inner {
-    padding-top: 110px !important;
+    padding-top: 94px !important;
   }
   .hero-sub {
     font-size: 16px;
@@ -3863,7 +3864,7 @@ a.pay-src:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 156px 48px 36px;
+  padding: 136px 48px 36px;
 }
 .signin-hero .hero-title {
   font-size: clamp(44px, 5.6vw, 80px);
@@ -3934,7 +3935,7 @@ a.pay-src:hover {
     min-height: 0;
   }
   .signin-hero .hero-inner {
-    padding: 120px 20px 20px !important;
+    padding: 104px 20px 20px !important;
   }
   .signin-stages {
     grid-template-columns: repeat(2, 1fr);
