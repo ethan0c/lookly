@@ -4006,16 +4006,16 @@ a.pay-src:hover {
   font-size: 38px;
 }
 
-.todo-group {
+.need-group {
   padding: 6px 0;
 }
-.todo-head {
+.need-head {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 16px var(--pad) 10px;
 }
-.todo-head.as-button {
+.need-head.as-button {
   width: 100%;
   border: 0;
   background: none;
@@ -4025,42 +4025,42 @@ a.pay-src:hover {
   color: inherit;
   border-radius: var(--r);
 }
-.todo-head.as-button:hover {
+.need-head.as-button:hover {
   background: var(--surface-2);
 }
-.todo-head.as-button > svg {
+.need-head.as-button > svg {
   width: 16px;
   height: 16px;
   color: var(--text-3);
 }
-.todo {
+.need {
   padding: 12px var(--pad);
   border-top: 1px solid var(--line);
 }
-.todo-main {
+.need-main {
   display: flex;
   align-items: flex-start;
   gap: 14px;
 }
-.todo-title {
+.need-title {
   font-size: 14.5px;
   font-weight: 500;
   line-height: 1.35;
 }
-.todo-job {
+.need-job {
   font-size: 12.5px;
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.todo-detail {
+.need-detail {
   font-size: 12.5px;
   margin-top: 6px;
   line-height: 1.45;
   max-width: 68ch;
 }
-.todo-evidence {
+.need-evidence {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -4068,11 +4068,11 @@ a.pay-src:hover {
   font-size: 12.5px;
   color: var(--s-offer, var(--text));
 }
-.todo-evidence svg {
+.need-evidence svg {
   width: 14px;
   height: 14px;
 }
-.todo-actions {
+.need-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -4081,18 +4081,18 @@ a.pay-src:hover {
   flex: none;
   max-width: 50%;
 }
-.todo-actions .spin {
+.need-actions .spin {
   width: 16px;
   height: 16px;
   color: var(--text-3);
 }
-.todo-questions {
+.need-questions {
   margin: 12px 0 4px 48px;
   padding: 14px 16px;
   background: var(--surface-2);
   border-radius: var(--r);
 }
-.todo-more {
+.need-more {
   margin: 6px calc(var(--pad) - 10px) 8px;
 }
 
@@ -4100,16 +4100,16 @@ a.pay-src:hover {
   .counts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .todo-main {
+  .need-main {
     flex-wrap: wrap;
   }
-  .todo-actions {
+  .need-actions {
     max-width: none;
     width: 100%;
     justify-content: flex-start;
     padding-left: 48px;
   }
-  .todo-questions {
+  .need-questions {
     margin-left: 0;
   }
 }

@@ -272,8 +272,8 @@ function TodoGroup({ title, note, cards, fold, busy, onChanged, onOpenForm }: { 
   const [all, setAll] = useState(false);
   const shown = fold && !all ? cards.slice(0, fold) : cards;
   return (
-    <div className="card todo-group">
-      <div className="todo-head">
+    <div className="card need-group">
+      <div className="need-head">
         <div>
           <div className="card-title">
             {title} <span className="num faint">{cards.length}</span>
@@ -287,7 +287,7 @@ function TodoGroup({ title, note, cards, fold, busy, onChanged, onOpenForm }: { 
         <TodoRow key={c.id} c={c} busy={busy} onChanged={onChanged} onOpenForm={onOpenForm} />
       ))}
       {fold && cards.length > fold && (
-        <button className="btn ghost sm todo-more" onClick={() => setAll(!all)}>
+        <button className="btn ghost sm need-more" onClick={() => setAll(!all)}>
           {all ? <ChevronDown /> : <ChevronRight />} {all ? "Show fewer" : `Show all ${cards.length}`}
         </button>
       )}
@@ -342,23 +342,23 @@ function TodoRow({ c, busy, onChanged, onOpenForm }: { c: TodoCard; busy: boolea
 
   const onPage = ["code", "email_link", "captcha", "signin", "page"].includes(c.kind);
   return (
-    <div className="todo">
-      <div className="todo-main">
+    <div className="need">
+      <div className="need-main">
         <Monogram name={c.company} domain={domainOf(c.url)} size={34} />
         <div className="grow" style={{ minWidth: 0 }}>
-          <div className="todo-title">{c.todo}</div>
-          <div className="faint todo-job">
+          <div className="need-title">{c.todo}</div>
+          <div className="faint need-job">
             {c.company} · {c.title}
             {c.since && <> · {ago(c.since)}</>}
           </div>
           {c.evidence && (
-            <div className="todo-evidence">
+            <div className="need-evidence">
               <Check /> {c.evidence}
             </div>
           )}
-          {c.detail && !c.evidence && <div className="faint todo-detail">{c.detail}</div>}
+          {c.detail && !c.evidence && <div className="faint need-detail">{c.detail}</div>}
         </div>
-        <div className="todo-actions">
+        <div className="need-actions">
           {working && <Loader2 className="spin" />}
           {onPage &&
             (c.openInChrome ? (
@@ -393,7 +393,7 @@ function TodoRow({ c, busy, onChanged, onOpenForm }: { c: TodoCard; busy: boolea
           {c.kind === "questions" && (
             <>
               <button className="btn sm primary" disabled={off} onClick={() => setAsking(!asking)}>
-                <PenLine /> {asking ? "Close" : "Answer"}
+                {asking ? <X /> : <PenLine />} {asking ? "Close" : "Answer"}
               </button>
               {c.prepared && (
                 <button className="btn sm" disabled={working} onClick={() => onOpenForm(c.id)}>
@@ -447,16 +447,16 @@ function Questions({ c, busy, onSaved, run }: { c: TodoCard; busy: boolean; onSa
         } else toast(t.output.trim().split("\n").pop() || "jev did not take the answers.", true);
       },
     );
-  if (q.error) return <div className="banner bad todo-questions">{q.error}</div>;
+  if (q.error) return <div className="banner bad need-questions">{q.error}</div>;
   if (!q.data)
     return (
-      <div className="todo-questions">
+      <div className="need-questions">
         <Skel h={38} r={10} />
       </div>
     );
-  if (!items.length) return <div className="banner todo-questions">jev has no open questions on record for this form. Try again puts it back in the queue.</div>;
+  if (!items.length) return <div className="banner need-questions">jev has no open questions on record for this form. Try again puts it back in the queue.</div>;
   return (
-    <div className="todo-questions stack" style={{ gap: 12 }}>
+    <div className="need-questions stack" style={{ gap: 12 }}>
       {items.map((i) => (
         <div key={i.question} className="stack" style={{ gap: 6 }}>
           <label className="frow-label">{i.question}</label>
@@ -521,8 +521,8 @@ function QueueSection({ today, busy, onChanged, onOpenForm }: { today: Today | n
     );
   const skip = (id: string, company: string) => run(() => api<Task>(`/api/jev/skip/${id}`, { method: "POST", body: { reason: "skipped by you in Lookly" } }), () => (toast(`${company} taken off the queue`), onChanged()));
   return (
-    <div className="card todo-group">
-      <button className="todo-head as-button" onClick={() => setOpen(!open)} aria-expanded={open}>
+    <div className="card need-group">
+      <button className="need-head as-button" onClick={() => setOpen(!open)} aria-expanded={open}>
         <div>
           <div className="card-title">
             {open ? <ChevronDown /> : <ChevronRight />} Queue <span className="num faint">{today.counts.inQueue}</span>
@@ -534,21 +534,21 @@ function QueueSection({ today, busy, onChanged, onOpenForm }: { today: Today | n
       </button>
       {open &&
         today.queueTop.map((j) => (
-          <div key={j.id} className="todo">
-            <div className="todo-main">
+          <div key={j.id} className="need">
+            <div className="need-main">
               <Monogram name={j.company} domain={domainOf(j.url)} size={30} />
               <div className="grow" style={{ minWidth: 0 }}>
-                <div className="todo-title" style={{ fontWeight: 500 }}>
+                <div className="need-title" style={{ fontWeight: 500 }}>
                   {j.company} <span className="faint">· {j.title}</span>
                 </div>
-                <div className="faint todo-job">
+                <div className="faint need-job">
                   {j.ats}
                   {j.location && <> · {j.location}</>}
                   {j.postedAt && <> · posted {fmtDate(j.postedAt)}</>}
                   {j.score !== null && <> · fit {Math.round(j.score * 100)}</>}
                 </div>
               </div>
-              <div className="todo-actions">
+              <div className="need-actions">
                 <a className="btn sm ghost" href={j.url} target="_blank" rel="noreferrer noopener" title="The posting">
                   <ExternalLink />
                 </a>
@@ -562,7 +562,7 @@ function QueueSection({ today, busy, onChanged, onOpenForm }: { today: Today | n
             </div>
           </div>
         ))}
-      {open && today.counts.inQueue > today.queueTop.length && <div className="faint todo-more">and {today.counts.inQueue - today.queueTop.length} more</div>}
+      {open && today.counts.inQueue > today.queueTop.length && <div className="faint need-more">and {today.counts.inQueue - today.queueTop.length} more</div>}
     </div>
   );
 }

@@ -258,7 +258,7 @@ export async function review(jobId: string): Promise<Review> {
 // nothing takes the screen while forms are filled, and a form left for the person can be shown.
 // A Chrome Lookly used to start headless has no window to show, so it is closed once, when no form
 // is being worked on; jev then starts the hidden one.
-const CDP_PORT = 9333;
+const CDP_PORT = Number(process.env.JEV_CDP_PORT || 9333);
 const jevEnv = () => ({ ...process.env, JEV_BACKGROUND: "1" });
 
 async function retireHeadless(): Promise<void> {
