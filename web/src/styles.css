@@ -3962,3 +3962,154 @@ a.pay-src:hover {
     scroll-behavior: auto;
   }
 }
+
+/* ── Auto-apply: today ─────────────────────────────────────────── */
+.run-panel {
+  padding: 18px var(--pad);
+}
+.run-panel .log {
+  margin-top: 14px;
+}
+.run-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.run-main > svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--text-2);
+}
+.run-main .grow {
+  min-width: 220px;
+}
+.run-main b {
+  font-weight: 500;
+  font-size: 15px;
+}
+.run-main .faint {
+  font-size: 13px;
+  margin-top: 2px;
+}
+.run-panel.live {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.run-panel.live .run-main > svg {
+  color: var(--accent);
+}
+.counts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.counts .kpi-value {
+  font-size: 38px;
+}
+
+.todo-group {
+  padding: 6px 0;
+}
+.todo-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px var(--pad) 10px;
+}
+.todo-head.as-button {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  border-radius: var(--r);
+}
+.todo-head.as-button:hover {
+  background: var(--surface-2);
+}
+.todo-head.as-button > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+}
+.todo {
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.todo-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.todo-title {
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.todo-job {
+  font-size: 12.5px;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.todo-detail {
+  font-size: 12.5px;
+  margin-top: 6px;
+  line-height: 1.45;
+  max-width: 68ch;
+}
+.todo-evidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--s-offer, var(--text));
+}
+.todo-evidence svg {
+  width: 14px;
+  height: 14px;
+}
+.todo-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+  max-width: 50%;
+}
+.todo-actions .spin {
+  width: 16px;
+  height: 16px;
+  color: var(--text-3);
+}
+.todo-questions {
+  margin: 12px 0 4px 48px;
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border-radius: var(--r);
+}
+.todo-more {
+  margin: 6px calc(var(--pad) - 10px) 8px;
+}
+
+@media (max-width: 900px) {
+  .counts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .todo-main {
+    flex-wrap: wrap;
+  }
+  .todo-actions {
+    max-width: none;
+    width: 100%;
+    justify-content: flex-start;
+    padding-left: 48px;
+  }
+  .todo-questions {
+    margin-left: 0;
+  }
+}

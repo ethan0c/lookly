@@ -519,8 +519,14 @@ const wrap = async <T>(fn: () => T | Promise<T>) => {
     throw new HttpError(400, err instanceof Error ? err.message : String(err));
   }
 };
-route("GET", "/api/jev/queue", () => wrap(() => ({ state: jev.jevState(), jobs: jev.queue(), active: jev.activeTask(), hidden: jev.browserHidden() })));
-route("POST", "/api/jev/browser", ({ body }) => wrap(() => jev.setBrowserHidden(z.object({ hidden: z.boolean() }).parse(body).hidden)));
+route("GET", "/api/jev/queue", () => wrap(() => ({ state: jev.jevState(), jobs: jev.queue(), active: jev.activeTask() })));
+route("GET", "/api/jev/today", () => wrap(() => jev.today()));
+route("POST", "/api/jev/show/:id", ({ params }) => wrap(() => jev.show(String(params.id))));
+route("POST", "/api/jev/hide", () => wrap(() => jev.hideChrome()));
+route("POST", "/api/jev/resume/:id", ({ params }) => wrap(() => jev.resume(String(params.id))));
+route("GET", "/api/jev/questions/:id", ({ params }) => wrap(() => jev.questions(String(params.id))));
+route("POST", "/api/jev/answer/:id", ({ params, body }) => wrap(() => jev.answer(String(params.id), z.object({ answers: z.array(jev.Answer).min(1).max(50) }).parse(body).answers)));
+route("POST", "/api/jev/settle/:id", ({ params, body }) => wrap(() => jev.settle(String(params.id), z.object({ outcome: z.enum(["sent", "retry"]) }).parse(body).outcome)));
 route("GET", "/api/jev/review/:id", ({ params }) => wrap(() => jev.review(String(params.id))));
 route("POST", "/api/jev/prepare/:id", ({ params }) => wrap(() => jev.prepare(String(params.id))));
 route("POST", "/api/jev/amend/:id", ({ params, body }) => wrap(() => jev.amend(String(params.id), z.object({ edits: z.array(jev.Edit).min(1).max(200) }).parse(body).edits)));

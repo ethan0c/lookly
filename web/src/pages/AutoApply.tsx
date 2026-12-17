@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, EyeOff, Fingerprint, Loader2, Lock, PenLine, Play, Search, Send, ShieldCheck, Sparkles, Terminal, Wand2, X } from "../icons";
-import { api, useData, waitTask, type AppState, type QueueJob, type Review, type ReviewField, type Task } from "../api";
-import { fmtDate, Monogram, Skel, SkelRows, useToast } from "../ui";
-import { domainOf, Scene } from "../art";
+import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Eye, Fingerprint, Loader2, Lock, PenLine, Play, Send, ShieldCheck, Sparkles, Terminal, Undo2, Wand2, X } from "../icons";
+import { api, useData, waitTask, type AppState, type OpenQuestion, type Review, type ReviewField, type Task, type Today, type TodoCard, type TodoKind } from "../api";
+import { ago, fmtDate, Monogram, Skel, SkelRows, useToast } from "../ui";
+import { domainOf } from "../art";
 import { JevSetup } from "./JevSetup";
+import { progressOf } from "../jevProgress";
 import { sound } from "../sound";
-
-type Filter = "prepared" | "queued" | "all";
-const QUEUED = new Set(["queued", "needs_review"]);
 
 export function AutoApply({ state, reload }: { state: AppState | null; reload: () => void }) {
   if (state?.mode === "hosted") return <OnYourMac />;
@@ -27,10 +25,10 @@ function OnYourMac() {
         <div className="card-body" style={{ padding: 28, maxWidth: 640 }}>
           <div className="row" style={{ gap: 10, marginBottom: 8 }}>
             <Wand2 size={18} />
-            <div className="card-title" style={{ fontSize: 16 }}>Open Lookly on your Mac to review and send forms</div>
+            <div className="card-title" style={{ fontSize: 16 }}>Open Lookly on your Mac to run auto-apply</div>
           </div>
           <p className="muted" style={{ marginBottom: 16 }}>
-            jev fills forms in Chrome on your computer, so the review happens there too. Your Mac uses this same database, so every application you send shows up here.
+            jev fills forms in Chrome on your computer, so its to-dos live there too. Your Mac uses this same database, so every application you send shows up here.
           </p>
           <div className="log" style={{ maxHeight: "none" }}>{"cd lookly\nvercel env pull .env   # once: the same database and keys\nnpm run dev            # then open http://localhost:5173/apply"}</div>
         </div>
@@ -39,277 +37,7 @@ function OnYourMac() {
   );
 }
 
-function AutoApplyLocal({ state, reload }: { state: AppState | null; reload: () => void }) {
-  // Forms to review and send, or the setup behind them: jev's checkout, your details and its rules.
-  const [view, setView] = useState<"forms" | "details">(() => (new URLSearchParams(location.search).has("jev") || location.hash === "#details" ? "details" : "forms"));
-  const show = (v: "forms" | "details") => {
-    setView(v);
-    history.replaceState(null, "", v === "details" ? "/apply#details" : "/apply");
-  };
-  const q = useData<{ state: NonNullable<AppState["jev"]>; jobs: QueueJob[]; active: Task | null; hidden: boolean }>("/api/jev/queue", 10000);
-  const toast = useToast();
-  const hidden = q.data?.hidden ?? true;
-  const switchBrowser = async () => {
-    if (!confirm(hidden ? "Show jev's Chrome window from now on? The hidden browser closes, so forms already filled are prepared again." : "Run jev's Chrome out of sight from now on? Its window closes, so forms already filled are prepared again.")) return;
-    try {
-      await api("/api/jev/browser", { method: "POST", body: { hidden: !hidden } });
-      toast(hidden ? "jev opens its window next time" : "jev runs out of sight from now on");
-      void q.reload();
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-  const [filter, setFilter] = useState<Filter>("prepared");
-  const [search, setSearch] = useState("");
-  const [sel, setSel] = useState<string | null>(null);
-  const jev = q.data?.state ?? state?.jev;
-
-  const jobs = useMemo(() => {
-    const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-    return (q.data?.jobs ?? [])
-      .filter((j) => (filter === "prepared" ? j.prepared && j.status !== "applied" : filter === "queued" ? QUEUED.has(j.status) && !j.prepared : true))
-      .filter((j) => words.every((w) => `${j.company} ${j.title}`.toLowerCase().includes(w)))
-      .sort((a, b) => Number(b.prepared) - Number(a.prepared) || (b.score ?? 0) - (a.score ?? 0));
-  }, [q.data, filter, search]);
-
-  const counts = useMemo(() => {
-    const all = q.data?.jobs ?? [];
-    return { prepared: all.filter((j) => j.prepared && j.status !== "applied").length, queued: all.filter((j) => QUEUED.has(j.status) && !j.prepared).length, all: all.length };
-  }, [q.data]);
-
-  useEffect(() => {
-    if (filter === "prepared" && q.data && counts.prepared === 0 && counts.queued > 0) setFilter("queued");
-  }, [q.data, counts, filter]);
-
-  const job = q.data?.jobs.find((j) => j.id === sel) ?? null;
-
-  // The unattended run. It belongs to the server, so one started before this page was opened is picked up again.
-  const [autoN, setAutoN] = useState(5);
-  const auto = useTask();
-  const active = q.data?.active ?? null;
-  const autoTask = auto.task ?? (active?.step === "auto" ? active : null);
-  const autoRunning = autoTask?.state === "running";
-  const startAuto = () => {
-    if (!confirm(`Let jev apply to up to ${autoN} job${autoN === 1 ? "" : "s"} from the top of the queue on its own?\n\nIt fills, answers and SENDS each form without showing it to you, inside your jev policy and daily limits. A sent application cannot be taken back. Forms it is not sure of are not sent; they wait under "To review".`)) return;
-    void auto.run(
-      () => api<Task>("/api/jev/auto", { method: "POST", body: { count: autoN } }),
-      (t) => {
-        const res = t.result as { applied?: number; forYou?: number } | null;
-        if (t.state === "done") toast(`${res?.applied ?? 0} sent · ${res?.forYou ?? 0} waiting for your review`);
-        void q.reload();
-      },
-    );
-  };
-  const stopAuto = async () => {
-    try {
-      const r = await api<{ asked: boolean }>("/api/jev/auto/stop", { method: "POST" });
-      toast(r.asked ? "Asked. jev finishes the application it is on and opens no other." : "No unattended run is working right now.", !r.asked);
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-
-  return (
-    <>
-    <section className="hero">
-      <Scene variant="apply" height={520} />
-      <div className="hero-inner">
-        <h1 className="hero-title lk-up">
-          Forms filled out of sight.
-          <span className="second">Sent by you, or on their own.</span>
-        </h1>
-        <p className="hero-sub lk-up" style={{ animationDelay: "0.05s" }}>
-          {hidden ? (
-            <>
-              jev fills forms in a Chrome <span className="mark">you never see</span>. Review and send them one at a time, or let jev apply on its own inside your policy.
-            </>
-          ) : (
-            "jev opens its own Chrome window for each form. Review and send them one at a time, or let jev apply on its own inside your policy."
-          )}
-        </p>
-        <div className="hero-actions lk-up" style={{ animationDelay: "0.1s" }}>
-          <button className="btn-chip" onClick={startAuto} disabled={!!active || autoRunning || !jev?.found} title="jev fills, answers and sends without review, inside your policy and daily limits">
-            Auto-apply to {autoN}
-            <span className="chip-icon">{autoRunning ? <Loader2 className="spin" /> : <Wand2 />}</span>
-          </button>
-          <select className="select" aria-label="How many applications" style={{ width: "auto" }} value={autoN} disabled={autoRunning} onChange={(e) => setAutoN(Number(e.target.value))}>
-            {[1, 3, 5, 10, 15].map((n) => (
-              <option key={n} value={n}>
-                {n} job{n === 1 ? "" : "s"}
-              </option>
-            ))}
-          </select>
-          <button className="link-arrow" onClick={() => (show("details"), document.getElementById("apply-tabs")?.scrollIntoView({ behavior: "smooth" }))} title="What jev writes into forms, and the rules the unattended run follows">
-            Your details and rules <ArrowRight />
-          </button>
-          <button className="btn-chip" onClick={switchBrowser} disabled={!!q.data?.active} title="Where jev's Chrome runs">
-            {hidden ? "Browser hidden" : "Browser window shown"}
-            <span className="chip-icon">{hidden ? <EyeOff /> : <Eye />}</span>
-          </button>
-        </div>
-      </div>
-    </section>
-    <div className="page">
-      {jev && !jev.found && (
-        <div className="banner warn" style={{ marginBottom: 16 }}>
-          <AlertTriangle />
-          <div className="grow">
-            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout.
-          </div>
-          <button className="btn sm" onClick={() => show("details")}>
-            Set it up
-          </button>
-        </div>
-      )}
-      {jev?.found && !jev.amend && (
-        <div className="banner warn" style={{ marginBottom: 16 }}>
-          <AlertTriangle />
-          <div className="grow">
-            <b>Your jev checkout cannot take edits yet.</b> Without its <span className="code">amend</span> command, a corrected answer makes jev refuse to send the form. Update jev-job-search to a version that has it.
-          </div>
-        </div>
-      )}
-      {jev?.found && !jev.profile && (
-        <div className="banner info" style={{ marginBottom: 16 }}>
-          <CircleAlert />
-          <div className="grow">jev has no profile yet. Run <span className="code">/setup</span> in Claude Code inside jev-job-search first.</div>
-        </div>
-      )}
-
-      <div className="seg page-tabs" role="tablist" id="apply-tabs">
-        <button role="tab" aria-selected={view === "forms"} className={view === "forms" ? "on" : ""} onClick={() => show("forms")}>
-          Forms
-        </button>
-        <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => show("details")}>
-          Your details and rules
-        </button>
-      </div>
-
-      {view === "details" && <JevSetup state={state} reload={reload} />}
-
-      {view === "forms" && autoTask && (
-        <div className="stack" style={{ gap: 8, marginBottom: 16 }}>
-          <TaskLog task={autoTask} />
-          {autoRunning && (
-            <div className="row">
-              <button className="btn sm" onClick={stopAuto}>
-                <X /> Stop after this application
-              </button>
-              <span className="faint" style={{ fontSize: 12.5 }}>
-                jev sends one form at a time. Anything it is not sure of is left under "To review".
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {view === "forms" && (
-      <div className="apply">
-        <div className="card jobs">
-          <div style={{ padding: 12, borderBottom: "1px solid var(--line)" }} className="stack">
-            <div className="seg" role="tablist">
-              {(["prepared", "queued", "all"] as const).map((f) => (
-                <button key={f} className={filter === f ? "on" : ""} onClick={() => setFilter(f)} role="tab" aria-selected={filter === f}>
-                  {f === "prepared" ? "To review" : f === "queued" ? "Queue" : "All"} {q.data && <span className="num faint">{counts[f]}</span>}
-                </button>
-              ))}
-            </div>
-            <div className="search" style={{ width: "100%" }}>
-              <Search />
-              <input className="input" placeholder="Filter jobs" value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
-          </div>
-          <div className="jobs-list">
-            {!q.data && <SkelRows n={6} logo={30} chip={false} className="skel-row job-skel" />}
-            {q.data && jobs.length === 0 && (
-              <div className="empty" style={{ padding: 28 }}>
-                {filter === "prepared" ? "No filled forms waiting. Pick a job from the queue and prepare it." : jev?.queue ? "Nothing here." : "jev has no queue yet. Run /discover in jev."}
-              </div>
-            )}
-            {jobs.map((j) => (
-              <button key={j.id} className={`job ${sel === j.id ? "on" : ""}`} onClick={() => setSel(j.id)}>
-                <div className="job-top">
-                  <Monogram name={j.company} domain={domainOf(j.url)} size={30} />
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="row" style={{ gap: 6 }}>
-                      <b style={{ fontWeight: 500, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{j.company}</b>
-                      {j.score !== null && <span className="score">{Math.round(j.score)}</span>}
-                    </div>
-                    <div className="job-title">{j.title}</div>
-                  </div>
-                </div>
-                <div className="row" style={{ gap: 4, marginTop: 6, paddingLeft: 38 }}>
-                  <span className="tag">{j.ats}</span>
-                  {j.prepared ? j.ready ? <span className="tag good">jev: ready</span> : <span className="tag warn">needs you</span> : <span className="tag">{j.status.replace(/_/g, " ")}</span>}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          {!job && <HowItWorks brief={!!q.data?.jobs.some((j) => j.status === "applied")} />}
-          {job && !job.prepared && <Prepare key={job.id} job={job} busy={!!q.data?.active} onDone={() => void q.reload()} />}
-          {job && job.prepared && <ReviewPanel key={job.id} job={job} busy={!!q.data?.active} onChanged={() => void q.reload()} />}
-        </div>
-      </div>
-      )}
-    </div>
-    </>
-  );
-}
-
-/** The first time, how a form goes from filled to sent. After the first send, just a prompt. */
-function HowItWorks({ brief }: { brief: boolean }) {
-  if (brief)
-    return (
-      <div className="card">
-        <div className="empty" style={{ padding: 40 }}>
-          <Wand2 />
-          <h3>Pick a job to start</h3>
-          <div>Filled forms wait under "To review"; anything else can be prepared from the queue.</div>
-        </div>
-      </div>
-    );
-  const steps = [
-    { icon: Play, title: "Prepare", text: "jev opens the form in Chrome, out of sight unless you ask for the window, and fills page one. Nothing is sent." },
-    { icon: Eye, title: "Review", text: "Every answer is listed next to what the page shows. Identity and work questions are flagged and must be confirmed." },
-    { icon: PenLine, title: "Correct", text: "Change any answer. Lookly writes it through jev, which reads the form back to prove it landed." },
-    { icon: Send, title: "Send", text: "Only when jev says the form is ready and you have confirmed every flagged answer. It goes on your record." },
-  ];
-  return (
-    <div className="card">
-      <div className="card-body" style={{ padding: 28 }}>
-        <div className="row" style={{ gap: 10, marginBottom: 6 }}>
-          <Wand2 size={18} />
-          <div className="card-title" style={{ fontSize: 16 }}>
-            Pick a job to start
-          </div>
-        </div>
-        <div className="muted" style={{ maxWidth: 560 }}>
-          jev is fast, but it has put wrong answers on real forms. Lookly sits between the fill and the Send button so you see each one first.
-        </div>
-        <div className="grid" style={{ gridTemplateColumns: "repeat(4, 1fr)", marginTop: 22 }}>
-          {steps.map((s, i) => (
-            <div key={s.title} className="stack" style={{ gap: 6 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <span className="mono-av" style={{ width: 26, height: 26 }}>
-                  <s.icon size={13} />
-                </span>
-                <span className="faint num">0{i + 1}</span>
-              </div>
-              <div style={{ fontWeight: 500 }}>{s.title}</div>
-              <div className="muted" style={{ fontSize: 12.5 }}>
-                {s.text}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
+/** Runs one jev step that answers with a Task, waits for it, then reports. */
 function useTask() {
   const [task, setTask] = useState<Task | null>(null);
   const toast = useToast();
@@ -328,21 +56,533 @@ function useTask() {
   return { task, run, clear: () => setTask(null) };
 }
 
+function AutoApplyLocal({ state, reload }: { state: AppState | null; reload: () => void }) {
+  const [view, setView] = useState<"today" | "details">(() => (new URLSearchParams(location.search).has("jev") || location.hash === "#details" ? "details" : "today"));
+  const show = (v: "today" | "details") => {
+    setView(v);
+    history.replaceState(null, "", v === "details" ? "/apply#details" : "/apply");
+  };
+  const t = useData<Today>(view === "today" ? "/api/jev/today" : null, 8000);
+  const [form, setForm] = useState<string | null>(null);
+  const jev = state?.jev;
+  const busy = !!t.data?.run;
+  const refresh = () => void t.reload();
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <div className="page-title">Auto-apply</div>
+          <div className="page-sub">jev applies for you in a Chrome you don't see. Anything it can't finish waits here, with the one thing to do.</div>
+        </div>
+      </div>
+      {jev && !jev.found && (
+        <div className="banner warn" style={{ marginBottom: 16 }}>
+          <AlertTriangle />
+          <div className="grow">
+            <b>jev-job-search was not found</b> at <span className="code">{jev.path}</span>. Point Lookly at your checkout.
+          </div>
+          <button className="btn sm" onClick={() => show("details")}>
+            Set it up
+          </button>
+        </div>
+      )}
+      {jev?.found && !jev.profile && (
+        <div className="banner info" style={{ marginBottom: 16 }}>
+          <CircleAlert />
+          <div className="grow">jev has no profile yet. Run <span className="code">/setup</span> in Claude Code inside jev-job-search first.</div>
+        </div>
+      )}
+
+      <div className="seg page-tabs" role="tablist">
+        <button role="tab" aria-selected={view === "today"} className={view === "today" ? "on" : ""} onClick={() => show("today")}>
+          Today
+        </button>
+        <button role="tab" aria-selected={view === "details"} className={view === "details" ? "on" : ""} onClick={() => show("details")}>
+          Your details and rules
+        </button>
+      </div>
+
+      {view === "details" && <JevSetup state={state} reload={reload} />}
+
+      {view === "today" && (
+        <div className="stack" style={{ gap: 18 }}>
+          {t.error && <div className="banner bad">{t.error}</div>}
+          <RunPanel today={t.data} onChanged={refresh} />
+          <Counts today={t.data} />
+          {form && <ReviewPanel key={form} jobId={form} busy={busy} onChanged={refresh} onClose={() => setForm(null)} />}
+          <NeedsYou today={t.data} busy={busy} onChanged={refresh} onOpenForm={(id) => (setForm(id), window.scrollTo({ top: 0, behavior: "smooth" }))} />
+          <QueueSection today={t.data} busy={busy} onChanged={refresh} onOpenForm={setForm} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ── the run ─────────────────────────────────────────────────────── */
+
+const STEP_LABEL: Record<Task["step"], string> = { prepare: "Filling a form", amend: "Writing your changes", send: "Sending", close: "Closing a tab", skip: "Removing a job", auto: "Applying on its own", resume: "Watching the form you're finishing", answer: "Saving your answers", settle: "Recording what happened" };
+
+function RunPanel({ today, onChanged }: { today: Today | null; onChanged: () => void }) {
+  const toast = useToast();
+  const auto = useTask();
+  const [n, setN] = useState<number | null>(null);
+  const [log, setLog] = useState(false);
+  const target = Math.min(25, today?.policyTarget ?? 25);
+  const count = n ?? target;
+  const run = today?.run ?? null;
+  const task = run?.task ?? (auto.task?.state === "running" ? auto.task : null);
+  const last = !run && auto.task && auto.task.state !== "running" ? auto.task : null;
+
+  const start = () => {
+    if (!confirm(`Let jev apply to up to ${count} job${count === 1 ? "" : "s"} on its own?\n\nIt fills, answers and SENDS each form without showing you, inside your rules and daily limits. A sent application can't be taken back. Anything it isn't sure of waits here for you.`)) return;
+    void auto.run(
+      () => api<Task>("/api/jev/auto", { method: "POST", body: { count } }),
+      (t) => {
+        const r = t.result as { applied?: number; forYou?: number } | null;
+        if (t.state === "done") toast(`${r?.applied ?? 0} sent · ${r?.forYou ?? 0} waiting for you`);
+        onChanged();
+      },
+    );
+    setTimeout(onChanged, 1500);
+  };
+  const stop = async () => {
+    try {
+      const r = await api<{ asked: boolean }>("/api/jev/auto/stop", { method: "POST" });
+      toast(r.asked ? "jev stops after the application it's on." : "No unattended run is working right now.", !r.asked);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+
+  if (!today) return <Skel h={76} r={16} />;
+
+  if (run) {
+    const p = task?.step === "auto" ? progressOf(task.output) : null;
+    return (
+      <div className="card run-panel live">
+        <div className="run-main">
+          <Loader2 className="spin" />
+          <div className="grow">
+            <b>{run.by === "elsewhere" ? `jev is running (${run.command}), started outside Lookly` : STEP_LABEL[run.task?.step ?? "auto"]}</b>
+            <div className="faint">
+              {p ? (p.current ? `Form ${p.opened}: ${p.current.company} · ${p.current.title}` : "Starting…") : `Since ${new Date(run.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
+            </div>
+          </div>
+          {task?.step === "auto" && (
+            <button className="btn sm" onClick={stop}>
+              <X /> Stop after this one
+            </button>
+          )}
+          {task && (
+            <button className="btn sm ghost" onClick={() => setLog(!log)}>
+              <Terminal /> {log ? "Hide" : "Show"} details
+            </button>
+          )}
+        </div>
+        {log && task && <div className="log">{task.output.trim() || "Nothing yet."}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="card run-panel">
+      <div className="run-main">
+        <Wand2 />
+        <div className="grow">
+          <b>Let jev apply on its own</b>
+          <div className="faint">{last ? (progressOf(last.output).finished ?? (last.state === "failed" ? "The last run stopped with an error. See details." : "The last run finished.")) : `It sends up to ${count} from the top of your queue, inside your rules. Up to 25 a day.`}</div>
+        </div>
+        <select className="select" aria-label="How many applications" style={{ width: "auto" }} value={count} onChange={(e) => setN(Number(e.target.value))}>
+          {[...new Set([1, 5, 10, 15, 20, 25, target])].sort((a, b) => a - b).map((x) => (
+            <option key={x} value={x}>
+              {x} job{x === 1 ? "" : "s"}
+            </option>
+          ))}
+        </select>
+        <button className="btn primary" onClick={start}>
+          <Play /> Start
+        </button>
+        {last && (
+          <button className="btn sm ghost" onClick={() => setLog(!log)}>
+            <Terminal /> {log ? "Hide" : "Show"} details
+          </button>
+        )}
+      </div>
+      {log && last && <div className="log">{last.output.trim() || "No output."}</div>}
+    </div>
+  );
+}
+
+function Counts({ today }: { today: Today | null }) {
+  const c = today?.counts;
+  const spent = today ? today.cost.jev + today.cost.writer : undefined;
+  const tiles: { label: string; value: string | number | undefined; foot?: string }[] = [
+    { label: "Sent today", value: c?.sentToday },
+    { label: "Needs you", value: c?.needsYou },
+    { label: "In the queue", value: c?.inQueue },
+    { label: "Spent today", value: spent === undefined ? undefined : `$${spent.toFixed(2)}`, foot: today ? `jev $${today.cost.jev.toFixed(2)} · Claude $${today.cost.writer.toFixed(2)}` : undefined },
+  ];
+  return (
+    <div className="grid counts">
+      {tiles.map((x) => (
+        <div key={x.label} className="card soft kpi">
+          {x.value === undefined ? <Skel w={70} h={36} r={10} /> : <div className="kpi-value num">{x.value}</div>}
+          <div className="kpi-label">{x.label}</div>
+          {x.foot && <div className="kpi-foot">{x.foot}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── what needs you ──────────────────────────────────────────────── */
+
+const GROUPS: { title: string; note: string; kinds: TodoKind[]; fold?: number }[] = [
+  { title: "Waiting in Chrome", note: "Open the form, do the one thing it asks, then press Done.", kinds: ["code", "email_link", "captcha", "signin", "page"] },
+  { title: "Did these go through?", note: "Submit was clicked but no confirmation showed. Check your email, then say which.", kinds: ["unconfirmed"] },
+  { title: "Ready for you to send", note: "Filled and waiting for your look.", kinds: ["ready_to_send"] },
+  { title: "Questions only you can answer", note: "Answer once. Ticked answers are used on every form from now on.", kinds: ["questions"] },
+  { title: "jev gave up on these", note: "Apply on the site yourself, or put it back for jev to try again.", kinds: ["by_hand"], fold: 5 },
+];
+
+function NeedsYou({ today, busy, onChanged, onOpenForm }: { today: Today | null; busy: boolean; onChanged: () => void; onOpenForm: (id: string) => void }) {
+  if (!today) return <SkelRows n={4} logo={36} chip={false} />;
+  if (!today.todos.length)
+    return (
+      <div className="card">
+        <div className="empty" style={{ padding: 36 }}>
+          <Check />
+          <h3>Nothing needs you</h3>
+          <div>jev keeps going on its own. Anything it can't finish shows up here.</div>
+        </div>
+      </div>
+    );
+  return (
+    <>
+      {GROUPS.map((g) => {
+        const cards = today.todos.filter((t) => g.kinds.includes(t.kind));
+        return cards.length ? <TodoGroup key={g.title} title={g.title} note={g.note} cards={cards} fold={g.fold} busy={busy} onChanged={onChanged} onOpenForm={onOpenForm} /> : null;
+      })}
+    </>
+  );
+}
+
+function TodoGroup({ title, note, cards, fold, busy, onChanged, onOpenForm }: { title: string; note: string; cards: TodoCard[]; fold?: number; busy: boolean; onChanged: () => void; onOpenForm: (id: string) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = fold && !all ? cards.slice(0, fold) : cards;
+  return (
+    <div className="card todo-group">
+      <div className="todo-head">
+        <div>
+          <div className="card-title">
+            {title} <span className="num faint">{cards.length}</span>
+          </div>
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            {note}
+          </div>
+        </div>
+      </div>
+      {shown.map((c) => (
+        <TodoRow key={c.id} c={c} busy={busy} onChanged={onChanged} onOpenForm={onOpenForm} />
+      ))}
+      {fold && cards.length > fold && (
+        <button className="btn ghost sm todo-more" onClick={() => setAll(!all)}>
+          {all ? <ChevronDown /> : <ChevronRight />} {all ? "Show fewer" : `Show all ${cards.length}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function TodoRow({ c, busy, onChanged, onOpenForm }: { c: TodoCard; busy: boolean; onChanged: () => void; onOpenForm: (id: string) => void }) {
+  const toast = useToast();
+  const { task, run } = useTask();
+  const [asking, setAsking] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const working = task?.state === "running";
+  const off = busy || working;
+
+  const step = (path: string, body: unknown, done: (t: Task) => string | null) =>
+    run(
+      () => api<Task>(path, { method: "POST", body }),
+      (t) => {
+        if (t.state === "done") {
+          const msg = done(t);
+          if (msg) toast(msg);
+        } else toast(t.output.trim().split("\n").pop() || "jev could not do that.", true);
+        onChanged();
+      },
+    );
+
+  const openChrome = async () => {
+    try {
+      const r = await api<{ shown: boolean; why: string | null }>(`/api/jev/show/${c.id}`, { method: "POST" });
+      if (r.shown) setOpened(true);
+      else toast(r.why ?? "jev could not show that form.", true);
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const hideChrome = () => void api(`/api/jev/hide`, { method: "POST" }).catch(() => undefined);
+  const skip = () => step(`/api/jev/skip/${c.id}`, { reason: "skipped by you in Lookly" }, () => `${c.company} taken off the queue`);
+  const retry = () => step(`/api/jev/settle/${c.id}`, { outcome: "retry" }, () => `${c.company} is back in the queue`);
+  const went = () =>
+    step(`/api/jev/settle/${c.id}`, { outcome: "sent" }, () => {
+      sound.success();
+      return `${c.company} is on your record as applied`;
+    });
+  const resume = () =>
+    step(`/api/jev/resume/${c.id}`, {}, (t) => {
+      hideChrome();
+      const r = t.result as { applied?: boolean } | null;
+      if (r?.applied) sound.success();
+      return r?.applied ? `${c.company}: sent and on your record` : `${c.company}: jev is still waiting on the page. Finish it, then press Done again.`;
+    });
+
+  const onPage = ["code", "email_link", "captcha", "signin", "page"].includes(c.kind);
+  return (
+    <div className="todo">
+      <div className="todo-main">
+        <Monogram name={c.company} domain={domainOf(c.url)} size={34} />
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="todo-title">{c.todo}</div>
+          <div className="faint todo-job">
+            {c.company} · {c.title}
+            {c.since && <> · {ago(c.since)}</>}
+          </div>
+          {c.evidence && (
+            <div className="todo-evidence">
+              <Check /> {c.evidence}
+            </div>
+          )}
+          {c.detail && !c.evidence && <div className="faint todo-detail">{c.detail}</div>}
+        </div>
+        <div className="todo-actions">
+          {working && <Loader2 className="spin" />}
+          {onPage &&
+            (c.openInChrome ? (
+              <>
+                <button className={`btn sm ${opened ? "" : "primary"}`} disabled={working} onClick={openChrome}>
+                  <Eye /> Open in Chrome
+                </button>
+                <button className={`btn sm ${opened ? "primary" : ""}`} disabled={off} onClick={resume} title="jev watches the form, records it when it's sent, and sends it when it's ready">
+                  <Check /> Done, continue
+                </button>
+              </>
+            ) : (
+              <button className="btn sm primary" disabled={off} onClick={retry} title="The form is no longer open. jev fills it again on its next run.">
+                <Undo2 /> Try again
+              </button>
+            ))}
+          {c.kind === "unconfirmed" && (
+            <>
+              <button className="btn sm primary" disabled={off} onClick={went}>
+                <Check /> It went through
+              </button>
+              <button className="btn sm" disabled={off} onClick={() => confirm(`Put ${c.company} back in the queue? Only do this if you're sure it wasn't sent: applying twice looks bad.`) && retry()}>
+                <Undo2 /> Not sent, try again
+              </button>
+            </>
+          )}
+          {c.kind === "ready_to_send" && (
+            <button className="btn sm primary" disabled={working} onClick={() => onOpenForm(c.id)}>
+              <Send /> Review and send
+            </button>
+          )}
+          {c.kind === "questions" && (
+            <>
+              <button className="btn sm primary" disabled={off} onClick={() => setAsking(!asking)}>
+                <PenLine /> {asking ? "Close" : "Answer"}
+              </button>
+              {c.prepared && (
+                <button className="btn sm" disabled={working} onClick={() => onOpenForm(c.id)}>
+                  See the form
+                </button>
+              )}
+            </>
+          )}
+          {c.kind === "by_hand" && (
+            <>
+              <button className="btn sm primary" disabled={off} onClick={retry} title="jev fills it again on its next run">
+                <Undo2 /> Try again
+              </button>
+              <button className="btn sm" disabled={off} onClick={() => confirm(`Mark ${c.company} as applied? Do this once you've sent it on their site.`) && went()}>
+                <Check /> I applied myself
+              </button>
+            </>
+          )}
+          {c.kind !== "ready_to_send" && (
+            <a className="btn sm ghost" href={c.url} target="_blank" rel="noreferrer noopener" title="The posting, on the employer's site">
+              <ExternalLink />
+            </a>
+          )}
+          {c.kind !== "unconfirmed" && (
+            <button className="btn sm ghost" disabled={off} onClick={skip} title="Take it off the queue">
+              <X />
+            </button>
+          )}
+        </div>
+      </div>
+      {asking && <Questions c={c} busy={off} onSaved={() => (setAsking(false), onChanged())} run={run} />}
+    </div>
+  );
+}
+
+function Questions({ c, busy, onSaved, run }: { c: TodoCard; busy: boolean; onSaved: () => void; run: ReturnType<typeof useTask>["run"] }) {
+  const toast = useToast();
+  const q = useData<OpenQuestion[]>(`/api/jev/questions/${c.id}`);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [keep, setKeep] = useState<Record<string, boolean>>({});
+  const items = q.data ?? [];
+  const ask = items.filter((i) => i.kind === "ask");
+  const filled = ask.filter((i) => (answers[i.question] ?? "").trim());
+  const save = () =>
+    run(
+      () => api<Task>(`/api/jev/answer/${c.id}`, { method: "POST", body: { answers: filled.map((i) => ({ question: i.question, answer: answers[i.question]!.trim(), remember: keep[i.question] ?? i.canRemember })) } }),
+      (t) => {
+        if (t.state === "done") {
+          toast(`Saved. ${c.company} is back in the queue.`);
+          onSaved();
+        } else toast(t.output.trim().split("\n").pop() || "jev did not take the answers.", true);
+      },
+    );
+  if (q.error) return <div className="banner bad todo-questions">{q.error}</div>;
+  if (!q.data)
+    return (
+      <div className="todo-questions">
+        <Skel h={38} r={10} />
+      </div>
+    );
+  if (!items.length) return <div className="banner todo-questions">jev has no open questions on record for this form. Try again puts it back in the queue.</div>;
+  return (
+    <div className="todo-questions stack" style={{ gap: 12 }}>
+      {items.map((i) => (
+        <div key={i.question} className="stack" style={{ gap: 6 }}>
+          <label className="frow-label">{i.question}</label>
+          {i.kind !== "ask" ? (
+            <div className="faint" style={{ fontSize: 12.5 }}>
+              <Lock size={12} /> {i.note}
+            </div>
+          ) : (
+            <>
+              {i.options.length ? (
+                <select className="select" value={answers[i.question] ?? ""} onChange={(e) => setAnswers({ ...answers, [i.question]: e.target.value })}>
+                  <option value="">Choose…</option>
+                  {i.options.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input className="input" value={answers[i.question] ?? ""} onChange={(e) => setAnswers({ ...answers, [i.question]: e.target.value })} placeholder="Your answer" />
+              )}
+              {i.canRemember && (
+                <label className="row faint" style={{ gap: 8, fontSize: 12.5 }}>
+                  <input type="checkbox" className="check" checked={keep[i.question] ?? true} onChange={(e) => setKeep({ ...keep, [i.question]: e.target.checked })} />
+                  Use this answer on every form that asks
+                </label>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+      <div className="row">
+        <button className="btn primary sm" disabled={busy || !filled.length} onClick={save}>
+          <Check /> Save {filled.length || ""} answer{filled.length === 1 ? "" : "s"}
+        </button>
+        <span className="faint" style={{ fontSize: 12 }}>
+          The job goes back in the queue and jev fills it again on its next run.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/* ── the queue ───────────────────────────────────────────────────── */
+
+function QueueSection({ today, busy, onChanged, onOpenForm }: { today: Today | null; busy: boolean; onChanged: () => void; onOpenForm: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  const { task, run } = useTask();
+  if (!today) return null;
+  const working = task?.state === "running";
+  const prepare = (id: string, company: string) =>
+    run(
+      () => api<Task>(`/api/jev/prepare/${id}`, { method: "POST" }),
+      (t) => {
+        if (t.state === "done") {
+          toast(`${company} is filled. Look it over before you send.`);
+          onOpenForm(id);
+        } else toast(`jev could not fill ${company}. See its card.`, true);
+        onChanged();
+      },
+    );
+  const skip = (id: string, company: string) => run(() => api<Task>(`/api/jev/skip/${id}`, { method: "POST", body: { reason: "skipped by you in Lookly" } }), () => (toast(`${company} taken off the queue`), onChanged()));
+  return (
+    <div className="card todo-group">
+      <button className="todo-head as-button" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <div>
+          <div className="card-title">
+            {open ? <ChevronDown /> : <ChevronRight />} Queue <span className="num faint">{today.counts.inQueue}</span>
+          </div>
+          <div className="faint" style={{ fontSize: 12.5 }}>
+            What jev applies to next, best fit first. You can also fill one now and send it yourself.
+          </div>
+        </div>
+      </button>
+      {open &&
+        today.queueTop.map((j) => (
+          <div key={j.id} className="todo">
+            <div className="todo-main">
+              <Monogram name={j.company} domain={domainOf(j.url)} size={30} />
+              <div className="grow" style={{ minWidth: 0 }}>
+                <div className="todo-title" style={{ fontWeight: 500 }}>
+                  {j.company} <span className="faint">· {j.title}</span>
+                </div>
+                <div className="faint todo-job">
+                  {j.ats}
+                  {j.location && <> · {j.location}</>}
+                  {j.postedAt && <> · posted {fmtDate(j.postedAt)}</>}
+                  {j.score !== null && <> · fit {Math.round(j.score * 100)}</>}
+                </div>
+              </div>
+              <div className="todo-actions">
+                <a className="btn sm ghost" href={j.url} target="_blank" rel="noreferrer noopener" title="The posting">
+                  <ExternalLink />
+                </a>
+                <button className="btn sm" disabled={busy || working} onClick={() => prepare(j.id, j.company)} title="Fill it now and send it yourself after a look">
+                  <Play /> Fill now
+                </button>
+                <button className="btn sm ghost" disabled={busy || working} onClick={() => skip(j.id, j.company)} title="Take it off the queue">
+                  <X />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+      {open && today.counts.inQueue > today.queueTop.length && <div className="faint todo-more">and {today.counts.inQueue - today.queueTop.length} more</div>}
+    </div>
+  );
+}
+
+/* ── one form, field by field ────────────────────────────────────── */
+
 function TaskLog({ task }: { task: Task }) {
   const [open, setOpen] = useState(task.state === "failed");
   useEffect(() => {
     if (task.state === "failed") setOpen(true);
   }, [task.state]);
-  const label = { prepare: "Filling the form", amend: "Writing your answers", send: "Sending", close: "Closing the tab", skip: "Removing it from the queue", auto: "Applying on its own" }[task.step];
   return (
     <div className={`banner ${task.state === "failed" ? "bad" : task.state === "done" ? "good" : "info"}`} style={{ flexDirection: "column", gap: 8 }}>
       <div className="row" style={{ width: "100%" }}>
         {task.state === "running" ? <Loader2 className="spin" /> : task.state === "done" ? <Check /> : <X />}
         <b>
-          {label} {task.state === "running" ? "…" : task.state === "done" ? "finished" : "failed"}
+          {STEP_LABEL[task.step]} {task.state === "running" ? "…" : task.state === "done" ? "finished" : "failed"}
         </b>
         <button className="btn sm ghost" style={{ marginLeft: "auto", color: "inherit" }} onClick={() => setOpen(!open)}>
-          <Terminal /> {open ? "Hide" : "Show"} jev output
+          <Terminal /> {open ? "Hide" : "Show"} details
         </button>
       </div>
       {open && <div className="log" style={{ width: "100%" }}>{task.output.trim() || "No output yet."}</div>}
@@ -350,81 +590,11 @@ function TaskLog({ task }: { task: Task }) {
   );
 }
 
-function Prepare({ job, busy, onDone }: { job: QueueJob; busy: boolean; onDone: () => void }) {
-  const { task, run } = useTask();
-  return (
-    <div className="card">
-      <div className="review-head">
-        <Monogram name={job.company} domain={domainOf(job.url)} size={44} />
-        <div style={{ flex: 1 }}>
-          <div className="review-co">{job.company}</div>
-          <div className="muted">{job.title}</div>
-          <div className="row wrap" style={{ marginTop: 8, gap: 6 }}>
-            <span className="tag">{job.ats}</span>
-            {job.location && <span className="tag">{job.location}</span>}
-            {job.postedAt && <span className="tag">Posted {fmtDate(job.postedAt)}</span>}
-            {job.score !== null && <span className="tag info">Fit {Math.round(job.score)}</span>}
-          </div>
-        </div>
-        <a className="btn sm" href={job.url} target="_blank" rel="noreferrer noopener">
-          Posting <ExternalLink />
-        </a>
-      </div>
-      <div className="card-body stack" style={{ gap: 14 }}>
-        {job.reasons.length > 0 && (
-          <div>
-            <div className="section-title">Why jev ranked it</div>
-            <ul className="steps">
-              {job.reasons.slice(0, 5).map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {job.statusReason && <div className="banner">{job.statusReason}</div>}
-        {job.blocked && job.status !== "skipped" && (
-          <div className="banner warn">
-            <CircleAlert />
-            <div className="grow">
-              {/closed/i.test(job.blocked) ? (
-                <>
-                  <b>This posting has closed.</b> The employer took it down, so there is no form to fill or send.
-                </>
-              ) : (
-                <>
-                  <b>jev could not fill this form.</b> {job.blocked}
-                </>
-              )}
-            </div>
-            <button
-              className="btn sm"
-              disabled={busy || task?.state === "running"}
-              onClick={() => run(() => api<Task>(`/api/jev/skip/${job.id}`, { method: "POST", body: { reason: /closed/i.test(job.blocked ?? "") ? "the posting has closed" : "removed by you in Lookly" } }), onDone)}
-            >
-              <X /> Remove from queue
-            </button>
-          </div>
-        )}
-        {task && <TaskLog task={task} />}
-        <div className="row">
-          <button className="btn primary lg" disabled={busy || task?.state === "running"} onClick={() => run(() => api<Task>(`/api/jev/prepare/${job.id}`, { method: "POST" }), onDone)}>
-            {task?.state === "running" ? <Loader2 className="spin" /> : <Play />}
-            Prepare form
-          </button>
-          <span className="faint" style={{ fontSize: 12.5 }}>
-            Fills every page and answers the open questions in jev's Chrome. Nothing is sent.
-          </span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 const GROUP_ICON = { eyes: AlertTriangle, you: Fingerprint, rest: Check };
 
-function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; onChanged: () => void }) {
+function ReviewPanel({ jobId, busy, onChanged, onClose }: { jobId: string; busy: boolean; onChanged: () => void; onClose: () => void }) {
   const toast = useToast();
-  const r = useData<Review>(`/api/jev/review/${job.id}`);
+  const r = useData<Review>(`/api/jev/review/${jobId}`);
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const [showRest, setShowRest] = useState(false);
@@ -439,7 +609,15 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
     return { eyes, you, rest };
   }, [review]);
 
-  if (r.error) return <div className="banner bad">{r.error}</div>;
+  if (r.error)
+    return (
+      <div className="banner bad">
+        <div className="grow">{r.error}</div>
+        <button className="btn sm" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    );
   if (!review || !groups)
     return (
       <div className="card" role="status" aria-label="Loading the filled form">
@@ -477,11 +655,11 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
   const mismatches = review.fields.filter((f) => f.flags.includes("mismatch")).length;
   const problems = review.fields.filter((f) => f.flags.some((x) => x === "failed" || x === "empty" || x === "open")).length;
   const running = busy || task?.state === "running";
-  const blocker = changed.length ? `Write your ${changed.length} change${changed.length === 1 ? "" : "s"} to the form first` : seen < must.length ? `Confirm ${must.length - seen} flagged answer${must.length - seen === 1 ? "" : "s"}` : !review.ready ? (review.reason ? `jev: ${review.reason}` : "jev has not finished this form: press Finish with jev") : review.hasNext ? "This form has more pages: press Finish with jev" : null;
+  const blocker = changed.length ? `Save your ${changed.length} change${changed.length === 1 ? "" : "s"} first` : seen < must.length ? `Confirm ${must.length - seen} flagged answer${must.length - seen === 1 ? "" : "s"}` : !review.ready ? (review.reason ? `jev: ${review.reason}` : "jev has not finished this form: press Let jev finish the rest") : review.hasNext ? "This form has more pages: press Let jev finish the rest" : null;
 
   const write = () =>
     run(
-      () => api<Task>(`/api/jev/amend/${job.id}`, { method: "POST", body: { edits: changed.map((s) => ({ selector: s, value: edits[s]! })) } }),
+      () => api<Task>(`/api/jev/amend/${jobId}`, { method: "POST", body: { edits: changed.map((s) => ({ selector: s, value: edits[s]! })) } }),
       (t) => {
         if (t.state === "done") {
           const res = t.result as { failed?: { selector: string; why: string }[] } | null;
@@ -500,13 +678,14 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
   const send = () => {
     if (!confirm(`Send this application to ${review.company}? Once sent it cannot be taken back.`)) return;
     void run(
-      () => api<Task>(`/api/jev/send/${job.id}`, { method: "POST", body: { confirmed: [...confirmed, ...changed] } }),
+      () => api<Task>(`/api/jev/send/${jobId}`, { method: "POST", body: { confirmed: [...confirmed, ...changed] } }),
       (t) => {
         const res = t.result as { applied?: boolean; status?: string } | null;
         if (res?.applied) {
           sound.success();
           sound.whoosh();
           toast(`Sent to ${review.company}. It is on your record.`);
+          onClose();
         }
         else toast(`Not sent. jev says: ${res?.status ?? "see the output"}`, true);
         onChanged();
@@ -520,7 +699,7 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
   const tabGone = task?.state === "failed" && /No open tab for job/i.test(task.output);
   const refill = () =>
     run(
-      () => api<Task>(`/api/jev/prepare/${job.id}`, { method: "POST" }),
+      () => api<Task>(`/api/jev/prepare/${jobId}`, { method: "POST" }),
       (t) => {
         if (t.state === "done") toast(changed.length ? "Form filled again. Now write your changes to it." : "Form filled again.");
         void r.reload();
@@ -573,6 +752,9 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
           <a className="btn sm" href={review.url} target="_blank" rel="noreferrer noopener">
             Form <ExternalLink />
           </a>
+          <button className="btn sm ghost" onClick={onClose} title="Close the form">
+            <X />
+          </button>
         </div>
         <div className="review-checks">
           <Check4 label="Fields" value={review.fields.length} />
@@ -658,12 +840,12 @@ function ReviewPanel({ job, busy, onChanged }: { job: QueueJob; busy: boolean; o
         {unfinished && !changed.length && (
           <button className="btn" disabled={running} title="jev answers what is still open and walks the remaining pages. Nothing is sent." onClick={refill}>
             {task?.step === "prepare" && task.state === "running" ? <Loader2 className="spin" /> : <Wand2 />}
-            Finish with jev
+            Let jev finish the rest
           </button>
         )}
         <button className="btn" disabled={running || !changed.length} onClick={write}>
           {task?.step === "amend" && task.state === "running" ? <Loader2 className="spin" /> : <PenLine />}
-          Write {changed.length || ""} change{changed.length === 1 ? "" : "s"} to form
+          Save {changed.length || ""} change{changed.length === 1 ? "" : "s"}
         </button>
         <button className="btn primary" disabled={running || !!blocker} title={blocker ?? undefined} onClick={send}>
           {task?.step === "send" && task.state === "running" ? <Loader2 className="spin" /> : <Send />}
@@ -720,11 +902,11 @@ function GroupHead({ kind, title, n, note, toggle }: { kind: keyof typeof GROUP_
 }
 
 const FLAG: Record<string, { label: string; cls: string }> = {
-  mismatch: { label: "Disagrees with your pinned answer", cls: "bad" },
-  failed: { label: "Not on the page", cls: "bad" },
-  empty: { label: "Required, empty", cls: "bad" },
-  open: { label: "jev left it open", cls: "warn" },
-  unsure: { label: "jev unsure", cls: "warn" },
+  mismatch: { label: "Differs from your pinned answer", cls: "bad" },
+  failed: { label: "Didn't stay on the form", cls: "bad" },
+  empty: { label: "Needs an answer", cls: "bad" },
+  open: { label: "Needs an answer", cls: "warn" },
+  unsure: { label: "Check this", cls: "warn" },
   edited: { label: "Set by you", cls: "info" },
 };
 
@@ -737,7 +919,7 @@ function FieldRow({ f, value, changed, mustConfirm, confirmed, onChange, onConfi
         {mustConfirm ? <input type="checkbox" className="check" aria-label={`I checked: ${f.label}`} title="I checked this answer" checked={confirmed} disabled={changed} onChange={(e) => onConfirm(e.target.checked)} /> : <span className="faint">·</span>}
       </div>
       <div>
-        {f.section && f.section !== f.label && <div className="frow-section">{f.section}</div>}
+        {f.context ? <div className="frow-section">Follows: {f.context}</div> : f.section && f.section !== f.label && <div className="frow-section">{f.section}</div>}
         <label className="frow-label" htmlFor={id}>
           {f.label || <span className="faint">(no label)</span>}
           {f.required && <span className="req">*</span>}
@@ -748,18 +930,13 @@ function FieldRow({ f, value, changed, mustConfirm, confirmed, onChange, onConfi
               <Fingerprint /> {f.categoryLabel}
             </span>
           )}
-          {f.flags
-            .filter((x) => FLAG[x] && !(changed && x === "mismatch"))
+          {[...new Map(f.flags.filter((x) => FLAG[x] && !(changed && x === "mismatch")).map((x) => [FLAG[x]!.label, x])).values()]
+            .filter((x) => !(x === "open" && f.flags.includes("empty")))
             .map((x) => (
               <span key={x} className={`tag ${FLAG[x]!.cls}`}>
                 {FLAG[x]!.label}
               </span>
             ))}
-          {f.action !== "skip" && f.key !== "person" && (
-            <span className="tag" title={`jev chose this from "${f.key}"`}>
-              {f.action === "claude" ? "Claude" : f.action === "memory" ? "Remembered" : "jev"} {f.confidence < 1 ? `${Math.round(f.confidence * 100)}%` : ""}
-            </span>
-          )}
         </div>
         {f.why && <div className="faint" style={{ fontSize: 12, marginTop: 6 }}>{f.why}</div>}
       </div>
@@ -805,10 +982,10 @@ function FieldRow({ f, value, changed, mustConfirm, confirmed, onChange, onConfi
             </button>
           </div>
         )}
-        {!f.locked && (
+        {!f.locked && f.shown && (f.shown !== value || changed) && (
           <div className="frow-shown">
-            The page shows <b>{f.shown || "nothing"}</b>
-            {changed && " · will change when you write"}
+            On the form now: <b>{f.shown}</b>
+            {changed && " · changes when you save"}
           </div>
         )}
       </div>

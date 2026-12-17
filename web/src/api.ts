@@ -144,8 +144,19 @@ export type Stats = {
   recent: { kind: string; at: string; subject: string | null; company: string; role: string; application_id: number }[];
   pendingInbox: number;
 };
-export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; blocked: string | null; ready: boolean | null; postedAt: string | null };
-export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip" | "auto"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; prepared: boolean; blocked: string | null; ready: boolean | null; postedAt: string | null; waitingFor: string | null; updatedAt: string };
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip" | "auto" | "resume" | "answer" | "settle"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type TodoKind = "code" | "captcha" | "email_link" | "signin" | "page" | "questions" | "unconfirmed" | "by_hand" | "ready_to_send";
+export type TodoCard = { id: string; company: string; title: string; url: string; ats: string; kind: TodoKind; todo: string; detail: string | null; openInChrome: boolean; prepared: boolean; since: string; evidence: string | null };
+export type Today = {
+  run: { by: "lookly" | "elsewhere"; command: string; startedAt: string; task: Task | null } | null;
+  counts: { sentToday: number; needsYou: number; inQueue: number };
+  cost: { jev: number; writer: number };
+  todos: TodoCard[];
+  queueTop: QueueJob[];
+  policyTarget: number | null;
+};
+export type OpenQuestion = { question: string; kind: "ask" | "profile" | "sign"; options: string[]; canRemember: boolean; note: string };
 export type Flag = "sensitive" | "mismatch" | "unsure" | "failed" | "empty" | "open" | "edited";
 export type ReviewField = {
   selector: string;
@@ -156,6 +167,7 @@ export type ReviewField = {
   required: boolean;
   options: { value: string; label: string }[];
   maxLength: number | null;
+  context: string | null;
   planned: string;
   plannedLabel: string | null;
   shown: string;

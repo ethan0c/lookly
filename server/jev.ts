@@ -8,6 +8,11 @@
  *   review   →  read data/runs/<id>.plan.json and .report.json
  *   amend    →  npx jev amend <id> --values  write the person's answers, read the form back
  *   send     →  npx jev submit <id>          jev refuses unless the form is ready
+ *   show     →  npx jev show <id>            bring a form open in jev's hidden Chrome to the front
+ *   answer   →  npx jev answer <id> --file   answer open questions, the job goes back in the queue
+ *
+ * Every jev command runs with JEV_BACKGROUND=1: jev's Chrome is a real window kept hidden, so a
+ * form left for the person can be shown, and nothing takes the screen while forms are filled.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
@@ -15,19 +20,17 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { DATA_DIR, JEV } from "./config.js";
-import { getSetting, one, setSetting } from "./db.js";
+import { getSetting, one } from "./db.js";
 import { addEvent, createApplication } from "./tracker.js";
 import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.js";
+import { TODO_ORDER, todoOf, type TodoKind } from "./jevTodo.js";
 
 /** Read once per request from the settings, then used synchronously. */
 let root = JEV.defaultPath as string;
-let hidden = true;
 export async function loadJevPath(): Promise<string> {
   root = await getSetting("jevPath", JEV.defaultPath as string);
-  hidden = await getSetting("jevHidden", true);
   return root;
 }
-export const browserHidden = () => hidden;
 const runs = () => path.join(root, "data", "runs");
 
 export function jevState() {
@@ -50,11 +53,12 @@ const Entry = z
     status: z.string(),
     statusReason: z.string().nullable().default(null),
     appliedAt: z.string().nullable().default(null),
+    waitingFor: z.string().nullable().default(null),
     updatedAt: z.string().default(""),
   })
   .passthrough();
 
-export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; appliedAt: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null };
+export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; appliedAt: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null; waitingFor: string | null; updatedAt: string };
 
 /**
  * The statuses of a filled form that is still waiting: on a send from Lookly (in_progress, which a
@@ -90,7 +94,7 @@ export function queue(): QueueJob[] {
         ready = null;
       }
     }
-    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, appliedAt: x.appliedAt, prepared, blocked, ready, postedAt: x.job.postedAt });
+    out.push({ id: x.job.id, company: x.job.company, title: x.job.title, url: x.job.url, ats: x.job.ats, location: x.job.locations.join(" · "), score: x.fit?.score ?? null, reasons: x.fit?.reasons ?? [], status: x.status, statusReason: x.statusReason, appliedAt: x.appliedAt, prepared, blocked, ready, postedAt: x.job.postedAt, waitingFor: x.waitingFor, updatedAt: x.updatedAt });
   }
   return out;
 }
@@ -136,6 +140,8 @@ export type ReviewField = {
   required: boolean;
   options: { value: string; label: string }[];
   maxLength: number | null;
+  /** For an "Other, please specify" box: the question it belongs to. */
+  context: string | null;
   /** What jev meant to put there, and what the page shows now. */
   planned: string;
   plannedLabel: string | null;
@@ -173,6 +179,19 @@ export type Review = {
 /** Confidence below which jev's choice is shown as unsure. */
 const UNSURE = 0.8;
 
+/** A field left on the page to catch bots. Older plans still list them; nobody should fill one. */
+export function isTrap(f: { selector: string; id?: string; name?: string }): boolean {
+  const names = [f.id, f.name, ...[...f.selector.matchAll(/(?:#|\[(?:name|id)=["']?)([\w-]+)/g)].map((m) => m[1])];
+  return names.some((x) => !!x && /^hp([_-]|$)|(^|[_-])(honeypot|hpot)([_-]|$)/i.test(x));
+}
+
+/** "Other" / "Please specify" boxes say nothing on their own: name the question before them. */
+export function contextOf(labels: string[], i: number): string | null {
+  if (!/^\s*(other\b|please (specify|explain|describe)|if (other|yes|so)\b|specify\b)/i.test(labels[i] ?? "")) return null;
+  for (let j = i - 1; j >= 0; j--) if (labels[j]?.trim() && !/^\s*(other\b|please specify)/i.test(labels[j])) return labels[j].trim();
+  return null;
+}
+
 export async function review(jobId: string): Promise<Review> {
   if (!/^[\w.-]+$/.test(jobId)) throw new Error("Not a job id.");
   const planFile = path.join(runs(), `${jobId}.plan.json`);
@@ -181,8 +200,10 @@ export async function review(jobId: string): Promise<Review> {
   const { dump, plan } = Plan.parse(JSON.parse(readFileSync(planFile, "utf8")));
   const r = Report.parse(JSON.parse(readFileSync(reportFile, "utf8")));
   const pinned = await getSetting<Record<string, string>>("pinned", {});
-  const fields: ReviewField[] = plan.fields.map((p, i) => {
+  const labels = plan.fields.map((p) => p.label);
+  const all: (ReviewField | null)[] = plan.fields.map((p, i) => {
     const d = dump.fields.find((f) => f.selector === p.selector) ?? dump.fields.find((f) => f.id === p.id);
+    if (isTrap({ selector: p.selector, id: p.id, name: typeof d?.name === "string" ? d.name : undefined })) return null;
     const shown = r.fields[i]?.shown ?? "";
     const category = categoryOf({ key: p.key, label: p.label, section: d?.section ?? "" });
     const pin = category ? (pinned[category] ?? null) : null;
@@ -206,6 +227,7 @@ export async function review(jobId: string): Promise<Review> {
       required: p.required,
       options,
       maxLength: d?.maxLength ?? null,
+      context: contextOf(labels, i),
       planned: p.value ?? "",
       plannedLabel: p.optionLabel,
       shown,
@@ -222,74 +244,75 @@ export async function review(jobId: string): Promise<Review> {
       why: failed?.why ?? r.reviews.find((x) => x.selector === p.selector)?.why ?? null,
     };
   });
+  const fields = all.filter((f): f is ReviewField => f !== null);
   const mustConfirm = fields.filter((f) => f.flags.some((x) => x === "sensitive" || x === "mismatch" || x === "unsure")).map((f) => f.selector);
   return { jobId, company: r.company, title: r.title, ats: r.ats, url: r.url, ready: r.ready, state: r.state, reason: r.resolution?.reason || r.reason, page: r.page, hasNext: r.hasNext, takeHome: r.takeHome, fields, mustConfirm };
 }
 
-/* ── jev's Chrome, out of sight ─────────────────────────────────── */
+/* ── jev's Chrome, hidden but there ─────────────────────────────── */
 
-// jev drives whatever Chrome answers on its DevTools port and starts a visible window only when
-// nothing does. Lookly starts that Chrome first, headless, with jev's own profile, so forms are
-// filled without a window taking over the screen. Same port and profile as jev's BROWSER config.
+// jev starts its own Chrome as a real window hidden the way Cmd-H hides an app (JEV_BACKGROUND=1):
+// nothing takes the screen while forms are filled, and a form left for the person can be shown.
+// A Chrome Lookly used to start headless has no window to show, so it is closed once, when no form
+// is being worked on; jev then starts the hidden one.
 const CDP_PORT = 9333;
-const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const jevEnv = () => ({ ...process.env, JEV_BACKGROUND: "1" });
 
-async function cdpVersion(): Promise<{ webSocketDebuggerUrl: string } | null> {
+async function retireHeadless(): Promise<void> {
   try {
-    const res = await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(1500) });
-    return res.ok ? ((await res.json()) as { webSocketDebuggerUrl: string }) : null;
+    const v = (await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(1500) })).json()) as { Browser?: string; webSocketDebuggerUrl: string };
+    if (!/Headless/i.test(v.Browser ?? "")) return;
+    await new Promise<void>((resolve) => {
+      const ws = new WebSocket(v.webSocketDebuggerUrl);
+      const done = () => (clearTimeout(timer), resolve());
+      const timer = setTimeout(done, 2000);
+      ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+      ws.onclose = done;
+      ws.onerror = done;
+    });
   } catch {
-    return null;
+    /* no Chrome on jev's port: jev starts one */
   }
 }
 
-async function ensureHiddenBrowser(): Promise<void> {
-  if (!hidden || !existsSync(CHROME) || (await cdpVersion())) return;
-  const profile = path.join(runs(), "chrome-profile");
-  mkdirSync(profile, { recursive: true });
-  const child = spawn(
-    CHROME,
-    [
-      "--headless=new",
-      `--remote-debugging-port=${CDP_PORT}`,
-      "--remote-debugging-address=127.0.0.1",
-      `--user-data-dir=${profile}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--window-size=1280,1000",
-      "about:blank",
-    ],
-    { detached: true, stdio: "ignore" },
-  );
-  child.unref();
-  for (let i = 0; i < 60 && !(await cdpVersion()); i++) await sleep(250);
-}
+const tsxOf = (dir: string) => path.join(dir, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
 
-/** Closes jev's Chrome, hidden or not. Forms filled in it have to be prepared again. */
-async function closeBrowser(): Promise<void> {
-  const v = await cdpVersion();
-  if (!v) return;
-  await new Promise<void>((resolve) => {
-    const ws = new WebSocket(v.webSocketDebuggerUrl);
-    const done = () => (clearTimeout(timer), resolve());
-    const timer = setTimeout(done, 2000);
-    ws.onopen = () => ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
-    ws.onclose = done;
-    ws.onerror = done;
+/** Runs one short jev command outside the task queue (it does not take the browser): show, needs, mark. */
+async function jevQuick(args: string[], timeoutMs = 30_000): Promise<{ code: number; output: string }> {
+  const st = jevState();
+  const tsx = tsxOf(st.path);
+  if (!st.found || !existsSync(tsx)) throw new Error(`No usable jev-job-search checkout at ${st.path}.`);
+  return new Promise((resolve) => {
+    const child = spawn(tsx, ["src/cli.ts", ...args], { cwd: st.path, env: jevEnv(), stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
+    let output = "";
+    child.stdout.on("data", (b: Buffer) => (output += b.toString()));
+    child.stderr.on("data", (b: Buffer) => (output += b.toString()));
+    child.on("close", (c) => (clearTimeout(timer), resolve({ code: c ?? 1, output })));
+    child.on("error", (err) => (clearTimeout(timer), resolve({ code: 1, output: err.message })));
   });
-  for (let i = 0; i < 20 && (await cdpVersion()); i++) await sleep(150);
 }
 
-/** Hidden: Lookly starts jev's Chrome headless. Shown: jev opens its own window, as it always has. */
-export async function setBrowserHidden(on: boolean): Promise<{ hidden: boolean }> {
-  if (busy) throw new Error("jev is working on a step. Switch when it is done.");
-  await setSetting("jevHidden", on);
-  hidden = on;
-  await closeBrowser();
-  return { hidden };
+const lastJson = <T>(output: string): T | null => {
+  const at = output.lastIndexOf("\n{");
+  const text = output.slice(at >= 0 ? at + 1 : output.indexOf("{")).trim();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return null;
+  }
+};
+
+/** Brings one job's form to the front of jev's Chrome, showing the window. */
+export async function show(jobId: string): Promise<{ shown: boolean; why: string | null }> {
+  const { output } = await jevQuick(["show", safeId(jobId), "--json"]);
+  return lastJson<{ shown: boolean; why: string | null }>(output) ?? { shown: false, why: /unknown command/i.test(output) ? "This jev checkout has no show command. Update jev-job-search." : output.trim().split("\n").pop() || "jev did not answer." };
+}
+
+/** Hides jev's Chrome again. */
+export async function hideChrome(): Promise<{ shown: boolean; why: string | null }> {
+  const { output } = await jevQuick(["show", "--hide", "--json"]);
+  return lastJson<{ shown: boolean; why: string | null }>(output) ?? { shown: false, why: null };
 }
 
 /* ── what jev knows about the person ────────────────────────────── */
@@ -312,22 +335,12 @@ export function info(): Record<InfoKind, unknown> {
  */
 export async function putInfo(kind: InfoKind, value: unknown): Promise<{ ok: true }> {
   if (busy) throw new Error("jev is working on a form. Save again when it has finished.");
-  const st = jevState();
-  const tsx = path.join(st.path, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
-  if (!st.found || !existsSync(tsx)) throw new Error(`No usable jev-job-search checkout at ${st.path}.`);
   const dir = path.join(DATA_DIR, "tmp");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `put-${kind}-${Date.now()}.json`);
   writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
   try {
-    const { code, output } = await new Promise<{ code: number; output: string }>((resolve) => {
-      const child = spawn(tsx, ["src/cli.ts", "put", kind, "--file", file], { cwd: st.path, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
-      let output = "";
-      child.stdout.on("data", (b: Buffer) => (output += b.toString()));
-      child.stderr.on("data", (b: Buffer) => (output += b.toString()));
-      child.on("close", (c) => resolve({ code: c ?? 1, output }));
-      child.on("error", (err) => resolve({ code: 1, output: err.message }));
-    });
+    const { code, output } = await jevQuick(["put", kind, "--file", file]);
     if (code !== 0) throw new Error(/unknown command/i.test(output) ? "This jev checkout has no put command. Update jev-job-search." : `jev did not accept it:\n${output.trim().split("\n").slice(-8).join("\n")}`);
     return { ok: true };
   } finally {
@@ -337,7 +350,7 @@ export async function putInfo(kind: InfoKind, value: unknown): Promise<{ ok: tru
 
 /* ── running jev ────────────────────────────────────────────────── */
 
-export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip" | "auto"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
+export type Task = { id: string; jobId: string; step: "prepare" | "amend" | "send" | "close" | "skip" | "auto" | "resume" | "answer" | "settle"; state: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; output: string; result: unknown };
 const tasks = new Map<string, Task>();
 let busy: string | null = null;
 
@@ -352,20 +365,18 @@ function runJev(jobId: string, step: Task["step"], args: string[], timeoutMs: nu
   const t: Task = { id: randomUUID(), jobId, step, state: "running", startedAt: new Date().toISOString(), finishedAt: null, output: "", result: null };
   tasks.set(t.id, t);
   busy = t.id;
-  const tsx = path.join(st.path, "node_modules", ".bin", process.platform === "win32" ? "tsx.cmd" : "tsx");
+  const tsx = tsxOf(st.path);
   if (!existsSync(tsx)) {
     busy = null;
     tasks.delete(t.id);
     throw new Error(`jev's dependencies are not installed. Run npm install in ${st.path}.`);
   }
-  void (step === "close" || step === "skip" ? Promise.resolve() : ensureHiddenBrowser())
-    .catch((err: unknown) => void (t.output += `Could not start the hidden browser: ${err instanceof Error ? err.message : String(err)}\n`))
-    .then(() => start(t, tsx, st.path, args, timeoutMs, after));
+  void (step === "close" || step === "skip" ? Promise.resolve() : retireHeadless()).then(() => start(t, tsx, st.path, args, timeoutMs, after));
   return t;
 }
 
 function start(t: Task, tsx: string, cwd: string, args: string[], timeoutMs: number, after?: (t: Task) => unknown) {
-  const child = spawn(tsx, ["src/cli.ts", ...args], { cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(tsx, ["src/cli.ts", ...args], { cwd, env: jevEnv(), stdio: ["ignore", "pipe", "pipe"] });
   const timer = setTimeout(() => child.kill("SIGTERM"), timeoutMs);
   const take = (b: Buffer) => {
     t.output = (t.output + b.toString()).slice(-40_000);
@@ -509,4 +520,144 @@ export function skip(jobId: string, reason: string): Task {
 
 export function closeTab(jobId: string): Task {
   return runJev(safeId(jobId), "close", ["close", jobId], 30_000);
+}
+
+/* ── today: the run, and what waits for the person ──────────────── */
+
+export type TodoCard = { id: string; company: string; title: string; url: string; ats: string; kind: TodoKind; todo: string; detail: string | null; openInChrome: boolean; prepared: boolean; since: string; evidence: string | null };
+export type RunState = { by: "lookly" | "elsewhere"; command: string; startedAt: string; task: Task | null } | null;
+export type Today = { run: RunState; counts: { sentToday: number; needsYou: number; inQueue: number }; cost: { jev: number; writer: number }; todos: TodoCard[]; queueTop: QueueJob[]; policyTarget: number | null };
+
+const localDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
+
+/** What jev and its Claude writer spent today, from jev's own usage logs. */
+export function costToday(now = new Date()): { jev: number; writer: number } {
+  const day = now.toLocaleDateString("en-CA");
+  const sum = (file: string, key: "cost" | "costUsd") => {
+    const f = path.join(runs(), file);
+    if (!existsSync(f)) return 0;
+    let total = 0;
+    for (const line of readFileSync(f, "utf8").split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const d = JSON.parse(line) as { at?: string; cost?: number; costUsd?: number };
+        if (d.at && localDay(d.at) === day) total += Number(d[key] ?? 0) || 0;
+      } catch {
+        /* a torn last line while jev writes */
+      }
+    }
+    return Math.round(total * 100) / 100;
+  };
+  return { jev: sum("jev-usage.jsonl", "cost"), writer: sum("writer-usage.jsonl", "costUsd") };
+}
+
+/** A jev run that holds the browser, Lookly's or one started elsewhere (the schedule, a terminal). */
+function runNow(): RunState {
+  const mine = activeTask();
+  if (mine && mine.step !== "close" && mine.step !== "skip") return { by: "lookly", command: mine.step, startedAt: mine.startedAt, task: mine };
+  const lock = path.join(runs(), "run.lock");
+  if (!existsSync(lock)) return null;
+  try {
+    const r = JSON.parse(readFileSync(lock, "utf8")) as { pid: number; command: string; startedAt: string };
+    process.kill(r.pid, 0);
+    return { by: "elsewhere", command: r.command, startedAt: r.startedAt, task: null };
+  } catch {
+    return null;
+  }
+}
+
+/** Forms that are open in jev's Chrome now, by job. */
+function openTabs(): Set<string> {
+  const f = path.join(runs(), "browser-session.json");
+  try {
+    return new Set(Object.keys(JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>));
+  } catch {
+    return new Set();
+  }
+}
+
+/** An email on Lookly's record from the company since the submit: the best sign an unconfirmed application went. */
+async function evidenceFor(company: string, since: string): Promise<string | null> {
+  const row = await one<{ subject: string | null; at: string; kind: string }>(
+    `SELECT e.subject, e.at, e.kind FROM events e JOIN applications a ON a.id = e.application_id
+     WHERE e.gmail_id IS NOT NULL AND e.at >= ? AND (lower(a.company) = lower(?) OR lower(?) LIKE lower(a.company) || ' %' OR lower(a.company) LIKE lower(?) || ' %')
+     ORDER BY e.at LIMIT 1`,
+    [since.slice(0, 10), company, company, company],
+  );
+  return row ? `Lookly has an email from ${company} on ${new Date(row.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}${row.subject ? `: "${row.subject.slice(0, 80)}"` : ""}` : null;
+}
+
+let recordedAt = 0;
+
+export async function today(): Promise<Today> {
+  const jobs = queue();
+  // Applications a run sent, wherever it was started, go on the record. One already there is left alone.
+  if (Date.now() - recordedAt > 60_000) {
+    recordedAt = Date.now();
+    await recordApplied(new Date(Date.now() - 30 * 86_400_000).toISOString(), "sent by jev");
+  }
+  const tabs = openTabs();
+  const todos: TodoCard[] = [];
+  for (const j of jobs) {
+    const t = todoOf({ status: j.status, statusReason: j.statusReason, waitingFor: j.waitingFor, company: j.company, ats: j.ats });
+    if (t.kind === "none") continue;
+    todos.push({ id: j.id, company: j.company, title: j.title, url: j.url, ats: j.ats, kind: t.kind, todo: t.title, detail: t.detail, openInChrome: t.openInChrome && tabs.has(j.id), prepared: j.prepared, since: j.updatedAt, evidence: t.kind === "unconfirmed" ? await evidenceFor(j.company, j.updatedAt || new Date().toISOString()) : null });
+  }
+  todos.sort((a, b) => TODO_ORDER.indexOf(a.kind) - TODO_ORDER.indexOf(b.kind) || b.since.localeCompare(a.since));
+  const day = new Date().toLocaleDateString("en-CA");
+  const queued = jobs.filter((j) => j.status === "queued").sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  let policyTarget: number | null = null;
+  try {
+    policyTarget = (info().policy as { target?: number } | null)?.target ?? null;
+  } catch {
+    policyTarget = null;
+  }
+  return {
+    run: runNow(),
+    counts: { sentToday: jobs.filter((j) => j.status === "applied" && j.appliedAt && localDay(j.appliedAt) === day).length, needsYou: todos.length, inQueue: queued.length },
+    cost: costToday(),
+    todos,
+    queueTop: queued.slice(0, 25),
+    policyTarget,
+  };
+}
+
+/** The questions one set-aside job's form left open, from jev's own `needs`. */
+export async function questions(jobId: string): Promise<{ question: string; kind: "ask" | "profile" | "sign"; options: string[]; canRemember: boolean; note: string }[]> {
+  const { code, output } = await jevQuick(["needs"], 60_000);
+  if (code !== 0) throw new Error(/unknown command/i.test(output) ? "This jev checkout has no needs command. Update jev-job-search." : "jev could not list the open questions.");
+  const needs = JSON.parse(output.slice(output.indexOf("{"))) as { questions: { id: string; items: { question: string; kind: "ask" | "profile" | "sign"; options: string[]; canRemember: boolean; note: string }[] }[] };
+  return needs.questions.find((x) => x.id === safeId(jobId))?.items ?? [];
+}
+
+export const Answer = z.object({ question: z.string().min(1).max(700), answer: z.string().min(1).max(4000), remember: z.boolean() });
+
+/** Saves answers through jev's `answer`: kept ones become standing answers, and the job goes back in the queue. */
+export function answer(jobId: string, answers: z.infer<typeof Answer>[]): Task {
+  const dir = path.join(DATA_DIR, "tmp");
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `answer-${safeId(jobId)}-${Date.now()}.json`);
+  writeFileSync(file, JSON.stringify(answers), { mode: 0o600 });
+  return runJev(jobId, "answer", ["answer", jobId, "--file", file], 60_000, (t) => {
+    rmSync(file, { force: true });
+    if (t.state !== "done") throw new Error(t.output.trim().split("\n").pop() || "jev did not take the answers");
+    return lastJson(t.output);
+  });
+}
+
+/** After the person did the step on the page: jev watches the form, records it when it is sent, and sends a signed-in form when ready. */
+export function resume(jobId: string): Task {
+  return runJev(safeId(jobId), "resume", ["resume", jobId, "--submit"], JEV.fillTimeoutMs * 2, async () => {
+    const recorded = await recordApplied(new Date(Date.now() - 86_400_000).toISOString(), "sent by jev after you finished the page");
+    return { applied: queue().find((j) => j.id === jobId)?.status === "applied", recorded };
+  });
+}
+
+/**
+ * Settles a form whose Submit was never confirmed, or one jev gave up on: the person says it went
+ * (it is recorded as applied), or that it did not (it goes back in the queue to be filled again).
+ */
+export function settle(jobId: string, outcome: "sent" | "retry"): Task {
+  const args = outcome === "sent" ? ["mark", safeId(jobId), "--status", "applied", "--reason", "you confirmed it went through"] : ["mark", safeId(jobId), "--status", "queued", "--reason", "back in the queue: you said it was not sent"];
+  return runJev(jobId, "settle", args, 30_000, async () => (outcome === "sent" ? { recorded: await recordApplied(new Date(Date.now() - 60_000).toISOString(), "you confirmed it went through") } : { requeued: true }));
 }
