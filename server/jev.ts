@@ -56,6 +56,13 @@ const Entry = z
 
 export type QueueJob = { id: string; company: string; title: string; url: string; ats: string; location: string; score: number | null; reasons: string[]; status: string; statusReason: string | null; appliedAt: string | null; prepared: boolean; /** Why jev could not fill the form, when it could not: the posting closed, a sign-in, no form on the page. */ blocked: string | null; ready: boolean | null; postedAt: string | null };
 
+/**
+ * The statuses of a filled form that is still waiting: on a send from Lookly (in_progress, which a
+ * Prepare leaves), on the person, or on a check of whether it went. Old fill files of a job that is
+ * back in the queue, skipped or failed are history, not a form to review.
+ */
+const WAITING = new Set(["in_progress", "needs_review", "awaiting_user_action", "awaiting_email_verification", "login_required", "submission_unknown"]);
+
 export function queue(): QueueJob[] {
   const file = path.join(root, "data", "queue.json");
   if (!existsSync(file)) return [];
@@ -66,7 +73,7 @@ export function queue(): QueueJob[] {
     if (!p.success) continue;
     const x = p.data;
     const report = path.join(runs(), `${x.job.id}.report.json`);
-    let prepared = existsSync(report) && existsSync(path.join(runs(), `${x.job.id}.plan.json`));
+    let prepared = WAITING.has(x.status) && existsSync(report) && existsSync(path.join(runs(), `${x.job.id}.plan.json`));
     let ready: boolean | null = null;
     let blocked: string | null = null;
     if (prepared) {
