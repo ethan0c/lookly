@@ -14,7 +14,7 @@ test("a form open in jev's Chrome says the one thing to do on the page", () => {
   const unknown = todoOf(job({ status: "awaiting_user_action", waitingFor: "unknown", statusReason: "the page is not a sign-in the tool knows. Look at it in the tool's window" }));
   assert.equal(unknown.kind, "page");
   assert.equal(unknown.openInChrome, true);
-  assert.equal(unknown.detail, "the page is not a sign-in the tool knows.");
+  assert.equal(unknown.detail, "It landed on a page jev doesn't recognise, maybe a sign-in or an extra step.");
 });
 
 test("with no waitingFor recorded, the reason still names the step", () => {
@@ -50,8 +50,8 @@ test("a form Lookly prepared waits to be sent; anything else needs nothing", () 
 });
 
 test("a reason loses jev's closing boilerplate and stays one card long", () => {
-  assert.equal(plainReason("the page is not a sign-in the tool knows. Look at it in the tool's window. It was left open too long and is closed now: apply by hand"), "the page is not a sign-in the tool knows.");
-  assert.equal(plainReason("finish it. Then run: npx jev resume --submit"), "finish it.");
+  assert.equal(plainReason("the page is not a sign-in the tool knows. Look at it in the tool's window. It was left open too long and is closed now: apply by hand"), "It landed on a page jev doesn't recognise, maybe a sign-in or an extra step.");
+  assert.equal(plainReason("finish it. Then run: npx jev resume --submit"), "Finish it.");
   assert.equal(plainReason(null), null);
   assert.ok(plainReason("x".repeat(400))!.length <= 220);
 });

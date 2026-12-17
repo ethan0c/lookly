@@ -42,9 +42,14 @@ export function plainReason(reason: string | null): string | null {
     .replace(/\s*It was left open too long and is closed now: apply by hand\.?/i, "")
     .replace(/\s*Then run: npx jev resume( --submit)?\.?/i, "")
     .replace(/\s*Look at it in the tool's window\.?/i, "")
+    .replace(/\s*The filled form is open in the tool's window\.?/i, "")
+    .replace(/^the page is not a sign-in the tool knows\.?$/i, "It landed on a page jev doesn't recognise, maybe a sign-in or an extra step.")
+    .replace(/^the site asks you to confirm you are not a robot\.?$/i, "The site wanted a robot check.")
     .replace(/\s+/g, " ")
     .trim();
-  return s ? (s.length > 220 ? `${s.slice(0, 217)}…` : s) : null;
+  if (!s) return null;
+  const t = s[0]!.toUpperCase() + s.slice(1);
+  return t.length > 220 ? `${t.slice(0, 217)}…` : t;
 }
 
 const ON_PAGE: Record<string, Exclude<TodoKind, "questions" | "unconfirmed" | "by_hand" | "ready_to_send" | "none">> = {

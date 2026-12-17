@@ -404,10 +404,15 @@ function TodoRow({ c, busy, onChanged, onOpenForm }: { c: TodoCard; busy: boolea
           )}
           {c.kind === "by_hand" && (
             <>
-              <button className="btn sm primary" disabled={off} onClick={retry} title="jev fills it again on its next run">
+              {c.openInChrome && (
+                <button className={`btn sm ${opened ? "" : "primary"}`} disabled={working} onClick={openChrome} title="The form jev filled is still open. Finish and send it there, then press I applied myself.">
+                  <Eye /> Open in Chrome
+                </button>
+              )}
+              <button className={`btn sm ${c.openInChrome ? "" : "primary"}`} disabled={off} onClick={retry} title="jev fills it again on its next run">
                 <Undo2 /> Try again
               </button>
-              <button className="btn sm" disabled={off} onClick={() => confirm(`Mark ${c.company} as applied? Do this once you've sent it on their site.`) && went()}>
+              <button className={`btn sm ${opened ? "primary" : ""}`} disabled={off} onClick={() => confirm(`Mark ${c.company} as applied? Do this once you've sent it on their site.`) && went()}>
                 <Check /> I applied myself
               </button>
             </>

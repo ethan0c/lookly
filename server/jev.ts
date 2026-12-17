@@ -24,6 +24,7 @@ import { getSetting, one } from "./db.js";
 import { addEvent, createApplication } from "./tracker.js";
 import { categoryOf, CATEGORY_LABEL, agrees, suggestion, type Category } from "./sensitive.js";
 import { TODO_ORDER, todoOf, type TodoKind } from "./jevTodo.js";
+import { samePosting } from "./tabMatch.js";
 
 /** Read once per request from the settings, then used synchronously. */
 let root = JEV.defaultPath as string;
@@ -569,14 +570,25 @@ function runNow(): RunState {
   }
 }
 
-/** Forms that are open in jev's Chrome now, by job. */
-function openTabs(): Set<string> {
-  const f = path.join(runs(), "browser-session.json");
+/**
+ * Forms that are open in jev's Chrome now, by job: the ones jev has on record, and ones it stopped
+ * watching (it timed out waiting) whose tab is still there, found by the posting's address. Chrome's
+ * tab list is only read here; showing a tab is jev's own `show`.
+ */
+async function openTabs(jobs: QueueJob[]): Promise<Set<string>> {
+  const open = new Set<string>();
   try {
-    return new Set(Object.keys(JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>));
+    for (const id of Object.keys(JSON.parse(readFileSync(path.join(runs(), "browser-session.json"), "utf8")) as Record<string, unknown>)) open.add(id);
   } catch {
-    return new Set();
+    /* no forms on record */
   }
+  try {
+    const tabs = ((await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`, { signal: AbortSignal.timeout(1000) })).json()) as { type: string; url: string }[]).filter((t) => t.type === "page");
+    for (const j of jobs) if (!open.has(j.id) && tabs.some((t) => samePosting(j.url, t.url))) open.add(j.id);
+  } catch {
+    /* jev's Chrome is not running */
+  }
+  return open;
 }
 
 /** An email on Lookly's record from the company since the submit: the best sign an unconfirmed application went. */
@@ -599,12 +611,12 @@ export async function today(): Promise<Today> {
     recordedAt = Date.now();
     await recordApplied(new Date(Date.now() - 30 * 86_400_000).toISOString(), "sent by jev");
   }
-  const tabs = openTabs();
+  const tabs = await openTabs(jobs.filter((j) => WAITING.has(j.status)));
   const todos: TodoCard[] = [];
   for (const j of jobs) {
     const t = todoOf({ status: j.status, statusReason: j.statusReason, waitingFor: j.waitingFor, company: j.company, ats: j.ats });
     if (t.kind === "none") continue;
-    todos.push({ id: j.id, company: j.company, title: j.title, url: j.url, ats: j.ats, kind: t.kind, todo: t.title, detail: t.detail, openInChrome: t.openInChrome && tabs.has(j.id), prepared: j.prepared, since: j.updatedAt, evidence: t.kind === "unconfirmed" ? await evidenceFor(j.company, j.updatedAt || new Date().toISOString()) : null });
+    todos.push({ id: j.id, company: j.company, title: j.title, url: j.url, ats: j.ats, kind: t.kind, todo: t.title, detail: t.detail, openInChrome: (t.openInChrome || t.kind === "by_hand") && tabs.has(j.id), prepared: j.prepared, since: j.updatedAt, evidence: t.kind === "unconfirmed" ? await evidenceFor(j.company, j.updatedAt || new Date().toISOString()) : null });
   }
   todos.sort((a, b) => TODO_ORDER.indexOf(a.kind) - TODO_ORDER.indexOf(b.kind) || b.since.localeCompare(a.since));
   const day = new Date().toLocaleDateString("en-CA");
