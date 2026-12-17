@@ -181,14 +181,17 @@ const UNSURE = 0.8;
 
 /** A field left on the page to catch bots. Older plans still list them; nobody should fill one. */
 export function isTrap(f: { selector: string; id?: string; name?: string }): boolean {
-  const names = [f.id, f.name, ...[...f.selector.matchAll(/(?:#|\[(?:name|id)=["']?)([\w-]+)/g)].map((m) => m[1])];
+  const names = [f.id, f.name, ...[...f.selector.matchAll(/(?:#|\[(?:name|id)=["']?)([\w-]+)/g)].map((m) => m[1] ?? "")];
   return names.some((x) => !!x && /^hp([_-]|$)|(^|[_-])(honeypot|hpot)([_-]|$)/i.test(x));
 }
 
 /** "Other" / "Please specify" boxes say nothing on their own: name the question before them. */
 export function contextOf(labels: string[], i: number): string | null {
   if (!/^\s*(other\b|please (specify|explain|describe)|if (other|yes|so)\b|specify\b)/i.test(labels[i] ?? "")) return null;
-  for (let j = i - 1; j >= 0; j--) if (labels[j]?.trim() && !/^\s*(other\b|please specify)/i.test(labels[j])) return labels[j].trim();
+  for (let j = i - 1; j >= 0; j--) {
+    const l = labels[j]?.trim() ?? "";
+    if (l && !/^(other\b|please specify)/i.test(l)) return l;
+  }
   return null;
 }
 
