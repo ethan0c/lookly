@@ -261,12 +261,41 @@ const number = (sql: string) => {
   return sql.replace(/\?/g, () => `$${++i}`);
 };
 
+/** Waits before each retry of a query the network dropped: a Wi-Fi blip or a Mac waking from sleep. */
+const RETRY_MS = [400, 1500, 4000];
+
+/**
+ * Whether a failed query may be sent again. A request that never left (no address, refused) may,
+ * whatever it does. One cut off on the way may have reached the database, so only a read is resent.
+ */
+export function retryable(err: unknown, text: string): boolean {
+  const codes: string[] = [];
+  for (let e: unknown = err, i = 0; e && typeof e === "object" && i < 6; i++) {
+    const x = e as { code?: unknown; cause?: unknown; sourceError?: unknown };
+    if (typeof x.code === "string") codes.push(x.code);
+    e = x.cause ?? x.sourceError;
+  }
+  if (codes.some((c) => ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH"].includes(c))) return true;
+  const read = /^\s*(select|with\s+[\s\S]*?\)\s*select)\b/i.test(text) && !/\b(insert|update|delete)\b/i.test(text);
+  return read && codes.some((c) => ["ECONNRESET", "ETIMEDOUT", "EPIPE", "UND_ERR_SOCKET", "UND_ERR_CONNECT_TIMEOUT"].includes(c));
+}
+
 async function neonDb(url: string): Promise<Db> {
   const { neon, neonConfig, Pool } = await import("@neondatabase/serverless");
   // Node 22 has a WebSocket of its own; the pool (used for transactions) runs over it.
   neonConfig.webSocketConstructor = WebSocket;
   const sql = neon(url, { fullResults: true });
-  const query = async <T>(text: string, params: Param[] = []) => (await sql.query(number(text), params)).rows as T[];
+  const query = async <T>(text: string, params: Param[] = []) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return (await sql.query(number(text), params)).rows as T[];
+      } catch (err) {
+        const wait = RETRY_MS[attempt];
+        if (wait === undefined || !retryable(err, text)) throw err;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  };
   return {
     query,
     async tx(fn) {
